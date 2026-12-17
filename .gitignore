@@ -9,6 +9,7 @@ config.json
 config.json.*
 logs/
 exports/
+history/
 
 # Varios
 *.tmp
