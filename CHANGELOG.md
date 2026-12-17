@@ -2,6 +2,27 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [SemVer](https://semver.org/lang/es/).
 
+## [1.12.0] - 2026-12-17
+
+### Añadido
+- **Copia de seguridad de la configuración:** cada guardado deja la versión anterior como `config.json.bak`.
+- **Compilación y publicación automáticas** en GitHub Actions: cada cambio se compila en Windows con el mismo `csc.exe`, pasa una prueba de humo (`tools/smoke-test.ps1`) y, al etiquetar una versión, se publica la Release con instalador, portables y SHA256SUMS.
+
+### Corregido
+- **No se pierde la configuración si `config.json` se daña:** el archivo dañado se guarda aparte (`config.json.danado-<fecha>.bak`), se carga la última copia buena (o los ejemplos si no la hay) y se avisa en la bandeja y en la ventana. Antes se sustituía en silencio por los ejemplos.
+- **Si `config.json` está bloqueado** por otro programa (antivirus, OneDrive…), el monitor reintenta unos segundos y, si sigue bloqueado, no arranca y lo explica, sin tocar el archivo.
+- **Los errores al guardar la configuración** (disco lleno, sin permiso…) ya no se pierden: se avisan y quedan en `logs\errores.log`.
+
+### Seguridad
+- El servidor local rechaza las conexiones que no vengan de este equipo, aunque lleven la cabecera `Host: localhost`.
+- HTTPS usa sólo TLS 1.2/1.3 en todo el programa (Telegram, aviso de versión y comprobaciones web). Los equipos antiguos que sólo admiten TLS 1.0/1.1 se siguen comprobando: sólo esa comprobación se repite con esos protocolos, en una conexión aparte.
+- El aviso de versión nueva sólo acepta enlaces de `github.com/ComarcaDev/monitor-de-ips` (ya no los del nombre anterior de la cuenta).
+- La variable de pruebas `MONITORIPS_TG_API` sólo se acepta si apunta a este equipo, para que el token del bot no pueda salir hacia otro servidor.
+
+### Interno
+- Ejemplos de IP genéricos (rangos de documentación) en la interfaz, el escáner y el README.
+- `history/` en `.gitignore`.
+
 ## [1.11.1] - 2026-11-19
 
 ### Cambiado
@@ -207,6 +228,7 @@ Versión previa al repositorio (no publicada).
 ### Añadido
 - Monitor portable con ping continuo multi-IP, gráficas, estadísticas, alertas de caída y recuperación, tracert, grupos, ajustes, tema claro/oscuro, logs diarios y exportación a CSV.
 
+[1.12.0]: ../../releases/tag/v1.12.0
 [1.11.1]: ../../releases/tag/v1.11.1
 [1.11.0]: ../../releases/tag/v1.11.0
 [1.10.1]: ../../releases/tag/v1.10.1
