@@ -150,7 +150,9 @@ try {
         $null = $p.WaitForExit(10000)
     } finally { $lock.Dispose() }
     Check ((Get-FileHash $cfgPath).Hash -eq $before) 'config.json queda intacto'
-    Check (@(Get-ChildItem $dir -Filter 'config.json.*').Count -eq 0) 'no crea copias ni temporales'
+    # -like y no -Filter: el filtro de Windows 'config.json.*' también coincide con 'config.json'.
+    $extra = @(Get-ChildItem $dir -File | Where-Object { $_.Name -like 'config.json.*' } | ForEach-Object { $_.Name })
+    Check ($extra.Count -eq 0) ('no crea copias ni temporales' + $(if ($extra.Count) { ' (' + ($extra -join ', ') + ')' } else { '' }))
 
     # ------------------------------------------------------------------ 5. sólo este equipo
     Step '5. Servidor local: sólo conexiones de este equipo'
