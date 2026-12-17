@@ -44,7 +44,29 @@ namespace MonitorIPs
         static readonly AutoResetEvent wake = new AutoResetEvent(false);
         static readonly JavaScriptSerializer json = new JavaScriptSerializer();
 
-        static string ApiBase { get { return (Util.TestHook("TG_API") ?? "https://api.telegram.org").TrimEnd('/'); } }
+        const string TelegramApi = "https://api.telegram.org";
+
+        /// <summary>
+        /// Servidor de la API. La variable de pruebas MONITORIPS_TG_API sólo se acepta si apunta a este mismo equipo
+        /// (127.0.0.1, ::1 o localhost); en compilaciones de depuración (DEBUG) se acepta cualquiera. Así el token nunca
+        /// puede salir hacia otro servidor por una variable de entorno.
+        /// </summary>
+        static string ApiBase
+        {
+            get
+            {
+                string hook = Util.TestHook("TG_API");
+                if (hook == null) return TelegramApi;
+#if DEBUG
+                return hook.TrimEnd('/');
+#else
+                Uri u;
+                if (Uri.TryCreate(hook, UriKind.Absolute, out u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps) && u.IsLoopback)
+                    return hook.TrimEnd('/');
+                return TelegramApi;
+#endif
+            }
+        }
 
         public static void Start(AppConfig c, Func<string, bool> downNow)
         {
