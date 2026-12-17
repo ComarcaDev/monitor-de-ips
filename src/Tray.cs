@@ -74,6 +74,13 @@ namespace MonitorIPs
 
         public void ShowHint(string title, string text) { icon.ShowBalloonTip(8000, title, text, ToolTipIcon.Info); }
 
+        /// <summary>Aviso importante (el globo de Windows admite como mucho unos 255 caracteres).</summary>
+        public void ShowWarning(string title, string text)
+        {
+            if (text != null && text.Length > 250) text = text.Substring(0, 247) + "...";
+            icon.ShowBalloonTip(15000, title, text, ToolTipIcon.Warning);
+        }
+
         public void ExitApp()
         {
             timer.Stop();

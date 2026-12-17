@@ -325,53 +325,226 @@ namespace MonitorIPs
             catch { return false; }
         }
 
-        public static AppConfig Load()
+        /// <summary>No se pudo leer config.json (bloqueado o sin permiso): no se toca el archivo y no se arranca.</summary>
+        public class ConfigUnavailableException : Exception
         {
-            AppConfig cfg = null;
+            public ConfigUnavailableException(string message, Exception inner) : base(message, inner) { }
+        }
+
+        // ---- avisos para el usuario (bandeja y ventana) y registro de errores internos
+        static readonly object warnLock = new object();
+        static string warning;
+        static int warningSeq;
+        static long lastSaveWarnAt;
+        /// <summary>Se dispara (en cualquier hilo) cada vez que hay un aviso nuevo para el usuario.</summary>
+        public static event Action<string> Warned;
+
+        /// <summary>Último aviso y su número (la UI muestra cada número una vez).</summary>
+        public static Dictionary<string, object> WarningState()
+        {
+            lock (warnLock) return new Dictionary<string, object> { { "seq", warningSeq }, { "text", warning } };
+        }
+
+        static void Warn(string text)
+        {
+            lock (warnLock) { warning = text; warningSeq++; }
+            LogError(text);
+            var h = Warned;
+            if (h != null) try { h(text); } catch { }
+        }
+
+        /// <summary>Registra un error interno en logs\errores.log (se rota al pasar de 1 MB).</summary>
+        public static void LogError(string text)
+        {
             try
             {
-                if (File.Exists(ConfigPath))
-                    cfg = json.Deserialize<AppConfig>(File.ReadAllText(ConfigPath, Encoding.UTF8));
+                if (string.IsNullOrEmpty(LogsDir)) return;
+                Directory.CreateDirectory(LogsDir);
+                string path = Path.Combine(LogsDir, "errores.log");
+                lock (warnLock)
+                {
+                    var fi = new FileInfo(path);
+                    if (fi.Exists && fi.Length > 1024 * 1024)
+                    {
+                        string old = path + ".1";
+                        if (File.Exists(old)) File.Delete(old);
+                        File.Move(path, old);
+                    }
+                    File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + text + "\r\n", new UTF8Encoding(false));
+                }
             }
-            catch
+            catch { }
+        }
+
+        /// <summary>Ruta de la última copia buena de config.json (la deja cada guardado).</summary>
+        public static string BackupPath { get { return ConfigPath + ".bak"; } }
+
+        /// <summary>
+        /// true cuando config.json contiene una configuración válida (leída o escrita por el programa).
+        /// Si no lo es, el siguiente guardado no la usa como copia de seguridad, para no pisar la última buena.
+        /// </summary>
+        static bool currentIsGood;
+
+        /// <summary>
+        /// Carga config.json.
+        /// - No existe: primer arranque, con dos ejemplos públicos.
+        /// - Bloqueado o sin permiso (antivirus, OneDrive…): reintenta unos segundos y, si sigue igual, lanza
+        ///   ConfigUnavailableException sin tocar nada (el programa no arranca y lo explica).
+        /// - Dañado (JSON no válido): lo guarda aparte con fecha, carga la última copia buena (config.json.bak) o,
+        ///   si no la hay, los ejemplos, y avisa al usuario con la ruta de la copia.
+        /// </summary>
+        public static AppConfig Load()
+        {
+            if (!File.Exists(ConfigPath))
             {
-                try { File.Copy(ConfigPath, ConfigPath + ".bad", true); } catch { }
+                currentIsGood = false;
+                var first = Defaults();
+                // Si falta config.json pero hay copia buena (p. ej. se borró a mano), se recupera la copia.
+                var fromBak = TryLoadBackup();
+                if (fromBak != null)
+                {
+                    Warn("No se encontró config.json; se recuperó la última copia buena (" + Path.GetFileName(BackupPath) + ").");
+                    return fromBak;
+                }
+                first.Normalize();
+                return first;
             }
-            if (cfg == null)
+
+            string text = ReadWithRetry(ConfigPath);
+            AppConfig cfg = null;
+            Exception parseError = null;
+            try { cfg = json.Deserialize<AppConfig>(text); }
+            catch (Exception ex) { parseError = ex; }
+            if (cfg == null && parseError == null && text.Trim().Length > 0) parseError = new FormatException("contenido vacío o nulo");
+
+            if (cfg != null)
             {
-                cfg = new AppConfig();
-                // Primer arranque: dos ejemplos públicos para ver el monitor funcionando (se pueden borrar).
-                cfg.Targets.Add(new TargetConfig { Name = "Google DNS", Host = "8.8.8.8", Group = "Ejemplos" });
-                cfg.Targets.Add(new TargetConfig { Name = "Cloudflare DNS", Host = "1.1.1.1", Group = "Ejemplos" });
+                currentIsGood = true;
+                cfg.Normalize();
+                return cfg;
             }
-            cfg.Normalize();
+
+            // Archivo dañado (o vacío): se conserva aparte, con fecha, antes de que nada lo sobrescriba.
+            currentIsGood = false;
+            string saved = ConfigPath + ".danado-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".bak";
+            try { File.Copy(ConfigPath, saved, false); }
+            catch (Exception ex)
+            {
+                throw new ConfigUnavailableException("config.json está dañado y no se pudo guardar una copia antes de repararlo (" +
+                    ex.Message + "). No se ha modificado nada:\n" + ConfigPath, ex);
+            }
+            string why = parseError != null ? parseError.Message : "archivo vacío";
+            var backup = TryLoadBackup();
+            if (backup != null)
+            {
+                Warn("config.json estaba dañado (" + why + "). Se cargó la última copia buena y el archivo dañado se guardó como " +
+                    Path.GetFileName(saved) + " en " + DataDir + ".");
+                return backup;
+            }
+            Warn("config.json estaba dañado (" + why + ") y no había copia buena: se empieza con los ejemplos. El archivo dañado se guardó como " +
+                Path.GetFileName(saved) + " en " + DataDir + ".");
+            var def = Defaults();
+            def.Normalize();
+            return def;
+        }
+
+        static AppConfig Defaults()
+        {
+            var cfg = new AppConfig();
+            // Primer arranque: dos ejemplos públicos para ver el monitor funcionando (se pueden borrar).
+            cfg.Targets.Add(new TargetConfig { Name = "Google DNS", Host = "8.8.8.8", Group = "Ejemplos" });
+            cfg.Targets.Add(new TargetConfig { Name = "Cloudflare DNS", Host = "1.1.1.1", Group = "Ejemplos" });
             return cfg;
         }
 
+        static AppConfig TryLoadBackup()
+        {
+            try
+            {
+                if (!File.Exists(BackupPath)) return null;
+                var cfg = json.Deserialize<AppConfig>(ReadWithRetry(BackupPath));
+                if (cfg == null) return null;
+                cfg.Normalize();
+                return cfg;
+            }
+            catch (Exception ex) { LogError("No se pudo leer " + BackupPath + ": " + ex.Message); return null; }
+        }
+
+        /// <summary>Lee el archivo reintentando durante unos segundos si otro programa lo tiene abierto.</summary>
+        static string ReadWithRetry(string path)
+        {
+            Exception last = null;
+            for (int i = 0; i < 6; i++)
+            {
+                try { return File.ReadAllText(path, Encoding.UTF8); }
+                catch (FileNotFoundException) { throw; }
+                catch (IOException ex) { last = ex; }
+                catch (UnauthorizedAccessException ex) { last = ex; }
+                System.Threading.Thread.Sleep(250 * (i + 1));
+            }
+            throw new ConfigUnavailableException("No se pudo leer " + Path.GetFileName(path) + ": otro programa lo tiene abierto o no hay permiso (" +
+                last.Message + ").\n\nNo se ha modificado nada. Cierra el programa que lo usa (antivirus, OneDrive, un editor…) y vuelve a abrir el Monitor de IPs.\n\n" + path, last);
+        }
+
         /// <summary>
-        /// Guarda config.json de forma segura: serializa con cfg bloqueado (otros hilos la modifican)
-        /// y escribe a un .tmp que luego reemplaza al original de forma atómica.
+        /// Guarda config.json de forma segura: serializa con cfg bloqueado (otros hilos la modifican),
+        /// escribe un .tmp en disco y lo pone en lugar del original de forma atómica (File.Replace), dejando el
+        /// anterior como config.json.bak (última copia buena). Si falla, lo registra y avisa (como mucho cada 10 min).
         /// Orden de bloqueo siempre cfg -> fileLock (nunca al revés) para evitar interbloqueos.
         /// </summary>
-        public static void Save(AppConfig cfg)
+        public static bool Save(AppConfig cfg)
         {
             string text;
             try
             {
                 lock (cfg) text = PrettyJson(json.Serialize(cfg));
             }
-            catch { return; }
+            catch (Exception ex) { SaveFailed(ex); return false; }
             lock (fileLock)
             {
-                try
+                string tmp = ConfigPath + ".tmp";
+                Exception last = null;
+                for (int i = 0; i < 3; i++)
                 {
-                    string tmp = ConfigPath + ".tmp";
-                    File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                    if (File.Exists(ConfigPath)) File.Replace(tmp, ConfigPath, null);
-                    else File.Move(tmp, ConfigPath);
+                    try
+                    {
+                        WriteDurable(tmp, text);
+                        if (File.Exists(ConfigPath))
+                        {
+                            // Sólo se usa como copia de seguridad un config.json que se sabe válido.
+                            if (currentIsGood) File.Replace(tmp, ConfigPath, BackupPath, true);
+                            else File.Replace(tmp, ConfigPath, null, true);
+                        }
+                        else File.Move(tmp, ConfigPath);
+                        currentIsGood = true;
+                        return true;
+                    }
+                    catch (Exception ex) { last = ex; }
+                    System.Threading.Thread.Sleep(200 * (i + 1));
                 }
-                catch { }
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                SaveFailed(last);
+                return false;
             }
+        }
+
+        static void WriteDurable(string path, string text)
+        {
+            byte[] data = new UTF8Encoding(false).GetBytes(text);
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                fs.Write(data, 0, data.Length);
+                fs.Flush(true);
+            }
+        }
+
+        static void SaveFailed(Exception ex)
+        {
+            string text = "No se pudieron guardar los cambios de la configuración: " + (ex != null ? ex.Message : "error desconocido") + " (" + ConfigPath + ")";
+            long now = Util.NowMs();
+            bool notify;
+            lock (warnLock) { notify = now - lastSaveWarnAt > 10 * 60 * 1000; if (notify) lastSaveWarnAt = now; }
+            if (notify) Warn(text); else LogError(text);
         }
 
         public static void LogEvent(MonitorEvent ev)

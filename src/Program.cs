@@ -60,6 +60,7 @@ namespace MonitorIPs
             try
             {
                 Store.Init();
+                Store.Warned += OnStoreWarning;
                 config = Store.Load();
                 Store.Save(config);
                 LoadResources();
@@ -75,6 +76,8 @@ namespace MonitorIPs
                 TelegramNotifier.Start(config, engine.IsDown);
                 Autostart.RepairPath();
                 tray = new TrayApp();
+                string pending = Convert.ToString(Store.WarningState()["text"]);
+                if (pending.Length > 0) tray.Post(() => tray.ShowWarning("Monitor de IPs: revisa la configuración", pending));
                 if (!trayMode) OpenWindow(port);
             }
             catch (Exception ex)
@@ -126,6 +129,13 @@ namespace MonitorIPs
             // la ventana nunca llegó a conectar (y no se arrancó en la bandeja ni se quiere quedar en ella)
             if (!config.CloseToTray && !trayMode && Interlocked.Read(ref lastBeat) == 0 && Util.NowMs() - startedAt > 120000) return true;
             return false;
+        }
+
+        /// <summary>Aviso de Store (configuración dañada, no se pudo guardar…): globo en la bandeja; la ventana lo recibe en /api/state.</summary>
+        static void OnStoreWarning(string text)
+        {
+            var t = tray;
+            if (t != null) t.Post(() => t.ShowWarning("Monitor de IPs: revisa la configuración", text));
         }
 
         /// <summary>Con la ventana cerrada, las caídas y recuperaciones se avisan desde la bandeja.</summary>
@@ -316,6 +326,7 @@ namespace MonitorIPs
                     snap["settings"] = Settings();
                     snap["trashCount"] = engine.TrashCount();
                     snap["update"] = Updater.Brief();
+                    snap["warning"] = Store.WarningState();
                     return snap;
                 }
                 case "/api/bye":
