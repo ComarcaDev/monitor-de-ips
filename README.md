@@ -35,7 +35,7 @@ Se distribuye como **instalador** o como **portable** (un único `.exe` de unos 
 | **Avisos por Telegram** | Caídas, recuperaciones y certificados en tu móvil o en un grupo, con tu propio bot. Agrupa los eventos simultáneos, puede avisar sólo si la caída dura más de X minutos, filtra por grupos y tiene horas de silencio. Sin internet, los avisos esperan y se envían al volver. |
 | **Historial y disponibilidad** | Historial por minuto de cada comprobación (24 h, 7 y 30 días): % de disponibilidad, caídas, tiempo caído y latencias. Vista "Disponibilidad" de todas, con exporte a CSV. |
 | **Informe PDF** | Informe listo para enviar (mes anterior, este mes, 24 h, 7 o 30 días o fechas a elegir; todas o un grupo): resumen, gráfica, detalle por comprobación y registro de caídas. |
-| **Tracert y escaneo** | Tracert salto a salto en vivo. Escaneo de rangos (`192.168.3.1-254`, `192.168.3.0/24`…) con nombre, MAC y latencia, que añade las IPs encontradas con un clic. |
+| **Tracert y escaneo** | Tracert salto a salto en vivo. Escaneo de rangos (`192.168.1.1-254`, `192.168.1.0/24`…) con nombre, MAC y latencia, que añade las IPs encontradas con un clic. |
 | **Organización** | Grupos, búsqueda por texto o rango de IPs, filtros por estado, pausa, papelera de 30 días y deshacer. |
 | **Bandeja y arranque** | Sigue vigilando en la bandeja al cerrar la ventana y puede iniciarse con Windows. Avisa cuando hay una versión nueva. |
 | **Interfaz** | Tema oscuro y claro, diseño adaptable y atajos: `N` añadir, `Ctrl+F` buscar, `V` vista, `M` modo pantalla. |
