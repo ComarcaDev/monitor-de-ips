@@ -1,0 +1,106 @@
+# Compila Monitor de IPs con el csc.exe de .NET Framework 4 (como build.bat y release.ps1), pasa la prueba
+# de humo y guarda los archivos de la versión. Al subir una etiqueta v<versión> publica además la Release.
+name: Compilar y publicar
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Solo se cancelan ejecuciones antiguas de un PR; main y las etiquetas siempre terminan.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Compilar y probar (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Versión
+        id: version
+        shell: powershell
+        run: |
+          $m = Select-String -Path 'src\Program.cs' -Pattern 'const string Version = "(\d+\.\d+\.\d+)"'
+          if (-not $m) { throw 'No se encontró la versión en src\Program.cs' }
+          $v = $m.Matches[0].Groups[1].Value
+          foreach ($attr in 'AssemblyVersion', 'AssemblyFileVersion') {
+            if (-not (Select-String -Path 'src\Program.cs' -SimpleMatch "[assembly: $attr(""$v.0"")]")) { throw "$attr no coincide con $v" }
+          }
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$v") {
+            throw "La etiqueta $env:GITHUB_REF_NAME no coincide con la versión $v de src\Program.cs"
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+          Write-Host "Versión $v"
+
+      - name: Compilar con build.bat
+        shell: cmd
+        run: build.bat
+
+      - name: Instalar Inno Setup 6
+        shell: powershell
+        run: |
+          $paths = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          if ($paths | Where-Object { Test-Path $_ }) { Write-Host 'Inno Setup ya está instalado'; return }
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar Inno Setup' }
+
+      - name: Generar instalador, portables, SHA256SUMS y notas (release.ps1)
+        shell: powershell
+        run: .\release.ps1 -Notes
+
+      - name: Prueba de humo
+        shell: powershell
+        run: .\tools\smoke-test.ps1 -Exe "dist\release\${{ steps.version.outputs.version }}\MonitorIPs-${{ steps.version.outputs.version }}-Portable.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: monitor-de-ips-${{ steps.version.outputs.version }}
+          path: dist/release/${{ steps.version.outputs.version }}/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publicar la Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: monitor-de-ips-${{ needs.build.outputs.version }}
+          path: out
+
+      - name: Crear la Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd out
+          sha256sum -c SHA256SUMS.txt
+          gh release create "v${VERSION}" \
+            "MonitorIPs-${VERSION}-Setup.exe" \
+            "MonitorIPs-${VERSION}-Portable.exe" \
+            "MonitorIPs-${VERSION}-Portable.zip" \
+            SHA256SUMS.txt \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Monitor de IPs ${VERSION}" \
+            --notes-file notas.md \
+            --verify-tag --latest

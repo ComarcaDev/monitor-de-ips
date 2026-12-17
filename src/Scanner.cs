@@ -68,7 +68,7 @@ namespace MonitorIPs
         public static void ParseRange(string text, out uint first, out uint last, out string label)
         {
             string t = (text ?? "").Trim();
-            if (t.Length == 0) throw new ArgumentException("Indica un rango, por ejemplo 192.168.3.1 - 192.168.3.254");
+            if (t.Length == 0) throw new ArgumentException("Indica un rango, por ejemplo 192.168.1.1 - 192.168.1.254");
             uint a, b;
             if (t.Contains("/"))
             {

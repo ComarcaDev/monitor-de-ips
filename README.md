@@ -35,7 +35,7 @@ Se distribuye como **instalador** o como **portable** (un único `.exe` de unos 
 | **Avisos por Telegram** | Caídas, recuperaciones y certificados en tu móvil o en un grupo, con tu propio bot. Agrupa los eventos simultáneos, puede avisar sólo si la caída dura más de X minutos, filtra por grupos y tiene horas de silencio. Sin internet, los avisos esperan y se envían al volver. |
 | **Historial y disponibilidad** | Historial por minuto de cada comprobación (24 h, 7 y 30 días): % de disponibilidad, caídas, tiempo caído y latencias. Vista "Disponibilidad" de todas, con exporte a CSV. |
 | **Informe PDF** | Informe listo para enviar (mes anterior, este mes, 24 h, 7 o 30 días o fechas a elegir; todas o un grupo): resumen, gráfica, detalle por comprobación y registro de caídas. |
-| **Tracert y escaneo** | Tracert salto a salto en vivo. Escaneo de rangos (`192.168.3.1-254`, `192.168.3.0/24`…) con nombre, MAC y latencia, que añade las IPs encontradas con un clic. |
+| **Tracert y escaneo** | Tracert salto a salto en vivo. Escaneo de rangos (`192.168.1.1-254`, `192.168.1.0/24`…) con nombre, MAC y latencia, que añade las IPs encontradas con un clic. |
 | **Organización** | Grupos, búsqueda por texto o rango de IPs, filtros por estado, pausa, papelera de 30 días y deshacer. |
 | **Bandeja y arranque** | Sigue vigilando en la bandeja al cerrar la ventana y puede iniciarse con Windows. Avisa cuando hay una versión nueva. |
 | **Interfaz** | Tema oscuro y claro, diseño adaptable y atajos: `N` añadir, `Ctrl+F` buscar, `V` vista, `M` modo pantalla. |
@@ -98,11 +98,14 @@ Los exportes CSV (menú ⋮ y ventana *Disponibilidad*) y el informe PDF abren e
 | Archivo | Contenido |
 |---|---|
 | `config.json` | Comprobaciones, grupos, papelera y ajustes. Se puede editar a mano o copiar a otro PC. |
+| `config.json.bak` | Copia de la última configuración buena (se renueva en cada guardado). Si `config.json` se daña, el monitor la carga solo, guarda el dañado como `config.json.danado-<fecha>.bak` y te avisa. |
 | `history\AAAA-MM-DD.csv` | Historial por minuto (90 días por defecto, ajustable). |
 | `logs\eventos-AAAA-MM-DD.csv` | Caídas, recuperaciones y cambios del día. |
+| `logs\errores.log` | Problemas internos (por ejemplo, no se pudo guardar la configuración). |
 | `exports\` | Carpeta propuesta la primera vez para exportes CSV e informes PDF. |
 
-- La interfaz sólo escucha en `localhost`, en un puerto aleatorio y con un token por sesión.
+- La interfaz sólo acepta conexiones de este equipo (`localhost`), en un puerto aleatorio y con un token por sesión.
+- Las conexiones HTTPS usan TLS 1.2/1.3. Sólo si una comprobación web es de un equipo antiguo que no lo admite, esa comprobación se repite con TLS 1.0/1.1, sin afectar al resto.
 - A internet sólo salen las comprobaciones que configures, la consulta diaria de versión nueva a GitHub (desactivable) y, si los activas, los avisos a `api.telegram.org`. El token del bot se guarda cifrado con DPAPI.
 - Detalles y cómo avisar de un problema de seguridad: [SECURITY.md](SECURITY.md).
 
@@ -116,17 +119,21 @@ build.bat
 
 El resultado queda en `dist\MonitorIPs.exe` (si falta `src\app.ico`, lo genera `tools\make-icon.ps1`).
 
-**Publicar una versión** (requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php) y GitHub CLI con sesión iniciada):
+`.\tools\smoke-test.ps1 -Exe dist\MonitorIPs.exe` hace una prueba de humo en carpetas temporales (arranque, `config.json` dañado o bloqueado, servidor sólo local) sin tocar tu configuración.
+
+**Integración continua:** cada push y PR compila en GitHub Actions (Windows, mismo `csc.exe`), genera los archivos con `release.ps1` y pasa la prueba de humo ([build.yml](.github/workflows/build.yml)).
+
+**Publicar una versión:**
 1. Sube la versión en `src\Program.cs` (`const string Version` y atributos de ensamblado) y añade su sección en `CHANGELOG.md`.
-2. `.\release.ps1` genera instalador, portables y SHA256SUMS en `dist\release\<versión>\` para revisarlos.
-3. Con los cambios ya en `main`, `.\release.ps1 -Publish` crea la etiqueta `v<versión>` y la Release.
+2. Con los cambios ya en `main`, crea y sube la etiqueta `v<versión>` (`git tag -a v1.2.3 -m "Monitor de IPs 1.2.3"` y `git push origin v1.2.3`). El workflow compila, prueba y publica la Release con instalador, portables y SHA256SUMS.
+3. Alternativa local (requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php) y GitHub CLI): `.\release.ps1` genera los archivos en `dist\release\<versión>\` y `.\release.ps1 -Publish` crea la etiqueta y la Release desde tu equipo.
 
 **Variables de entorno para pruebas** (no se usan en el día a día):
 
 | Variable | Efecto |
 |---|---|
 | `MONITORIPS_NOPDF=1` | El informe se guarda como HTML en lugar de PDF (prueba el plan B sin navegador). |
-| `MONITORIPS_TG_API=http://localhost:18080` | Envía los avisos de Telegram a un servidor simulado en lugar de `api.telegram.org`. |
+| `MONITORIPS_TG_API=http://localhost:18080` | Envía los avisos de Telegram a un servidor simulado en lugar de `api.telegram.org`. Sólo se acepta una dirección de este equipo (`localhost`, `127.0.0.1` o `::1`), salvo en compilaciones de depuración. |
 
 ```
 MonitorIPs.exe (C#, .NET Framework 4)
@@ -149,9 +156,10 @@ MonitorIPs.exe (C#, .NET Framework 4)
 | `src/Dialogs.cs` | Cuadro "Guardar como" de Windows para exportes e informes, delante de la ventana del monitor. |
 | `src/Updater.cs` | Aviso de versión nueva (GitHub Releases, sólo lectura). |
 | `src/Tracer.cs` · `src/Scanner.cs` | Tracert y escáner de rangos IPv4 (ping + ARP). |
-| `src/Config.cs` | Modelo de configuración, guardado atómico, logs CSV y utilidades. |
+| `src/Config.cs` | Modelo de configuración, guardado atómico con copia buena, recuperación si se daña, logs y utilidades. |
 | `src/web/index.html` | Interfaz completa (HTML + CSS + JS, sin dependencias externas). |
 | `build.bat` · `release.ps1` | Compilación y publicación. |
+| `tools/smoke-test.ps1` · `.github/workflows/build.yml` | Prueba de humo y CI (compila, prueba y publica la Release al subir una etiqueta). |
 | `installer/` | Instalador (Inno Setup), `LEEME` del portable y plantilla de notas de la Release. |
 
 ¿Ideas o errores? Abre una [incidencia](../../issues/new/choose).

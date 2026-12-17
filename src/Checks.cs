@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
@@ -37,17 +38,21 @@ namespace MonitorIPs
         static readonly PingOptions PingOpts = new PingOptions(128, false);
         static string userAgent = "MonitorIPs";
 
-        /// <summary>Al arrancar: TLS 1.2/1.3 para HTTPS y agente de usuario con la versión.</summary>
+        /// <summary>
+        /// Al arrancar: sólo TLS 1.2/1.3 para todo HTTPS del programa (comprobaciones web, Telegram y aviso de versión)
+        /// y agente de usuario con la versión. Los equipos antiguos que sólo hablan TLS 1.0/1.1 se siguen comprobando
+        /// con <see cref="LegacyHttps"/>, una conexión aparte que no cambia este ajuste global.
+        /// </summary>
         public static void Init(string version)
         {
             userAgent = "MonitorIPs/" + version;
             try
             {
-                var p = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                var p = SecurityProtocolType.Tls12;
                 try { p |= (SecurityProtocolType)12288; } catch { } // TLS 1.3 si el sistema lo admite
                 ServicePointManager.SecurityProtocol = p;
             }
-            catch { try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls; } catch { } }
+            catch { try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch { } }
             ServicePointManager.Expect100Continue = false;
         }
 
@@ -178,25 +183,125 @@ namespace MonitorIPs
                 catch (WebException ex)
                 {
                     resp = ex.Response as HttpWebResponse;
-                    if (resp == null) { res = WebFail(ex, c); AttachCert(res, cert); return res; }
+                    if (resp == null)
+                    {
+                        if (ex.Status == WebExceptionStatus.SecureChannelFailure || ex.Status == WebExceptionStatus.SendFailure ||
+                            ex.Status == WebExceptionStatus.ReceiveFailure || ex.Status == WebExceptionStatus.ConnectionClosed)
+                        {
+                            // Puede ser un equipo antiguo que sólo admite TLS 1.0/1.1 (rechaza o corta el saludo TLS 1.2):
+                            // se prueba con esos protocolos sólo para esta comprobación (y sólo si la URL es https).
+                            X509Certificate2 legacyCert;
+                            var legacy = LegacyHttps(c, timeout, out legacyCert);
+                            if (legacy != null) { AttachCert(legacy, legacyCert ?? cert); return legacy; }
+                        }
+                        res = WebFail(ex, c); AttachCert(res, cert); return res;
+                    }
                 }
 
                 int code = (int)resp.StatusCode;
                 string body = null;
                 if (!string.IsNullOrEmpty(c.Keyword)) body = ReadBody(resp, 1024 * 1024);
                 int ms = (int)sw.ElapsedMilliseconds;
-
-                if (!CodeMatches(code, c.Expect))
-                    res = new ProbeResult { Code = code, Short = "HTTP " + code, Error = "HTTP " + code + " " + resp.StatusDescription + " (se esperaba " + c.Expect + ")." };
-                else if (body != null && body.IndexOf(c.Keyword, StringComparison.OrdinalIgnoreCase) < 0)
-                    res = new ProbeResult { Code = code, Short = "TEXTO NO ENCONTRADO", Error = "La página respondió HTTP " + code + " pero no contiene \"" + c.Keyword + "\"." };
-                else
-                    res = new ProbeResult { Ms = ms, Code = code };
+                res = Evaluate(c, code, resp.StatusDescription, body, ms);
             }
             catch (Exception ex) { res = ProbeResult.Fail("ERROR", ex.Message); }
             finally { if (resp != null) try { resp.Close(); } catch { } }
             AttachCert(res, cert);
             return res;
+        }
+
+        /// <summary>Resultado de una respuesta web según los códigos válidos y el texto buscado.</summary>
+        static ProbeResult Evaluate(TargetConfig c, int code, string statusText, string body, int ms)
+        {
+            if (!CodeMatches(code, c.Expect))
+                return new ProbeResult { Code = code, Short = "HTTP " + code, Error = "HTTP " + code + " " + statusText + " (se esperaba " + c.Expect + ")." };
+            if (body != null && body.IndexOf(c.Keyword, StringComparison.OrdinalIgnoreCase) < 0)
+                return new ProbeResult { Code = code, Short = "TEXTO NO ENCONTRADO", Error = "La página respondió HTTP " + code + " pero no contiene \"" + c.Keyword + "\"." };
+            return new ProbeResult { Ms = ms, Code = code };
+        }
+
+        /// <summary>
+        /// Comprobación HTTPS con TLS 1.0/1.1 para equipos antiguos (paneles de routers, SAI, impresoras…) que no admiten
+        /// TLS 1.2. Usa su propia conexión (SslStream) con esos protocolos, así que no relaja el TLS del resto del programa.
+        /// Pide la página con HTTP/1.0, sin seguir redirecciones. Devuelve null si tampoco así se puede conectar.
+        /// </summary>
+        static ProbeResult LegacyHttps(TargetConfig c, int timeout, out X509Certificate2 certOut)
+        {
+            certOut = null;
+            Uri u;
+            if (!Uri.TryCreate(c.Url, UriKind.Absolute, out u) || u.Scheme != Uri.UriSchemeHttps) return null;
+            bool insecure = c.Insecure;
+            X509Certificate2 cert = null;
+            var sw = Stopwatch.StartNew();
+            TcpClient client = null;
+            try
+            {
+                IPAddress addr = Resolve(u.DnsSafeHost);
+                client = new TcpClient(addr.AddressFamily);
+                var ar = client.BeginConnect(addr, u.Port, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(timeout)) return null;
+                client.EndConnect(ar);
+                client.ReceiveTimeout = timeout;
+                client.SendTimeout = timeout;
+                using (var ssl = new SslStream(client.GetStream(), false, (s, certificate, chain, errors) =>
+                {
+                    try { if (certificate != null) cert = new X509Certificate2(certificate); } catch { }
+                    return insecure || errors == SslPolicyErrors.None;
+                }))
+                {
+                    ssl.ReadTimeout = timeout;
+                    ssl.WriteTimeout = timeout;
+                    ssl.AuthenticateAsClient(u.DnsSafeHost, null, SslProtocols.Tls | SslProtocols.Tls11, false);
+
+                    string hostHeader = u.IsDefaultPort ? u.Host : u.Host + ":" + u.Port;
+                    byte[] request = Encoding.ASCII.GetBytes("GET " + u.PathAndQuery + " HTTP/1.0\r\nHost: " + hostHeader +
+                        "\r\nUser-Agent: " + userAgent + "\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+                    ssl.Write(request, 0, request.Length);
+                    ssl.Flush();
+
+                    var data = new MemoryStream();
+                    var buf = new byte[16384];
+                    int n, ms = -1;
+                    int max = 1024 * 1024 + 65536;
+                    try
+                    {
+                        while (data.Length < max && (n = ssl.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            if (ms < 0) ms = (int)sw.ElapsedMilliseconds;
+                            data.Write(buf, 0, n);
+                        }
+                    }
+                    catch (IOException) { if (data.Length == 0) throw; } // algunos equipos cortan sin cerrar TLS
+                    if (ms < 0) ms = (int)sw.ElapsedMilliseconds;
+
+                    byte[] all = data.ToArray();
+                    int headEnd = IndexOf(all, new byte[] { 13, 10, 13, 10 });
+                    string head = Encoding.ASCII.GetString(all, 0, headEnd >= 0 ? headEnd : Math.Min(all.Length, 8192));
+                    string statusLine = head.Split(new[] { "\r\n" }, StringSplitOptions.None)[0];
+                    var parts = statusLine.Split(new[] { ' ' }, 3);
+                    int code;
+                    if (parts.Length < 2 || !parts[0].StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase) || !int.TryParse(parts[1], out code))
+                        return null;
+                    string body = null;
+                    if (!string.IsNullOrEmpty(c.Keyword))
+                        body = headEnd >= 0 ? Encoding.UTF8.GetString(all, headEnd + 4, all.Length - headEnd - 4) : "";
+                    certOut = cert;
+                    return Evaluate(c, code, parts.Length > 2 ? parts[2] : "", body, ms);
+                }
+            }
+            catch { return null; }
+            finally { if (client != null) try { client.Close(); } catch { } }
+        }
+
+        static int IndexOf(byte[] hay, byte[] needle)
+        {
+            for (int i = 0; i + needle.Length <= hay.Length; i++)
+            {
+                int j = 0;
+                while (j < needle.Length && hay[i + j] == needle[j]) j++;
+                if (j == needle.Length) return i;
+            }
+            return -1;
         }
 
         static void AttachCert(ProbeResult r, X509Certificate2 cert)

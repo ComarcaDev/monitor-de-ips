@@ -13,14 +13,14 @@ using System.Web.Script.Serialization;
 
 [assembly: AssemblyTitle("Monitor de IPs")]
 [assembly: AssemblyProduct("Monitor de IPs")]
-[assembly: AssemblyVersion("1.11.1.0")]
-[assembly: AssemblyFileVersion("1.11.1.0")]
+[assembly: AssemblyVersion("1.12.0.0")]
+[assembly: AssemblyFileVersion("1.12.0.0")]
 
 namespace MonitorIPs
 {
     static class Program
     {
-        const string Version = "1.11.1";
+        const string Version = "1.12.0";
         static string token;
         static int port;
         static HttpListener listener;
@@ -60,6 +60,7 @@ namespace MonitorIPs
             try
             {
                 Store.Init();
+                Store.Warned += OnStoreWarning;
                 config = Store.Load();
                 Store.Save(config);
                 LoadResources();
@@ -75,6 +76,8 @@ namespace MonitorIPs
                 TelegramNotifier.Start(config, engine.IsDown);
                 Autostart.RepairPath();
                 tray = new TrayApp();
+                string pending = Convert.ToString(Store.WarningState()["text"]);
+                if (pending.Length > 0) tray.Post(() => tray.ShowWarning("Monitor de IPs: revisa la configuración", pending));
                 if (!trayMode) OpenWindow(port);
             }
             catch (Exception ex)
@@ -126,6 +129,13 @@ namespace MonitorIPs
             // la ventana nunca llegó a conectar (y no se arrancó en la bandeja ni se quiere quedar en ella)
             if (!config.CloseToTray && !trayMode && Interlocked.Read(ref lastBeat) == 0 && Util.NowMs() - startedAt > 120000) return true;
             return false;
+        }
+
+        /// <summary>Aviso de Store (configuración dañada, no se pudo guardar…): globo en la bandeja; la ventana lo recibe en /api/state.</summary>
+        static void OnStoreWarning(string text)
+        {
+            var t = tray;
+            if (t != null) t.Post(() => t.ShowWarning("Monitor de IPs: revisa la configuración", text));
         }
 
         /// <summary>Con la ventana cerrada, las caídas y recuperaciones se avisan desde la bandeja.</summary>
@@ -249,6 +259,12 @@ namespace MonitorIPs
             string path = req.Url.AbsolutePath;
             try
             {
+                // Sólo este equipo: http.sys enruta por la cabecera Host, así que se comprueba también el origen real.
+                if (!IsLoopback(req.RemoteEndPoint))
+                {
+                    Send(res, 403, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Sólo se admiten conexiones desde este equipo."));
+                    return;
+                }
                 if (path == "/" || path == "/index.html")
                 {
                     Send(res, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(htmlTemplate.Replace("__TOKEN__", token)));
@@ -285,6 +301,14 @@ namespace MonitorIPs
             }
         }
 
+        static bool IsLoopback(IPEndPoint ep)
+        {
+            if (ep == null || ep.Address == null) return false;
+            IPAddress a = ep.Address;
+            if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+            return IPAddress.IsLoopback(a);
+        }
+
         static void Send(HttpListenerResponse res, int code, string type, byte[] data)
         {
             res.StatusCode = code;
@@ -316,6 +340,7 @@ namespace MonitorIPs
                     snap["settings"] = Settings();
                     snap["trashCount"] = engine.TrashCount();
                     snap["update"] = Updater.Brief();
+                    snap["warning"] = Store.WarningState();
                     return snap;
                 }
                 case "/api/bye":

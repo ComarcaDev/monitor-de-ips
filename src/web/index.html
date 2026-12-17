@@ -551,7 +551,7 @@ main{container-type:inline-size}
     <button class="pill pause" data-f="pause" title="Pausadas"><i></i><span class="pl">Pausadas</span><b id="cPause">0</b></button>
   </div>
   <div class="spacer wide-only"></div>
-  <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" placeholder="Buscar IP, nombre, grupo o rango (192.168.3.1-50)…" title="Busca por texto o filtra por rango: 192.168.3.1-50 · 192.168.3.1 - 192.168.3.100 · 10.64.12.0/24  (Ctrl+F)" autocomplete="off"></label>
+  <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" placeholder="Buscar IP, nombre, grupo o rango (192.168.1.1-50)…" title="Busca por texto o filtra por rango: 192.168.1.1-50 · 192.168.1.1 - 192.168.1.100 · 10.0.0.0/24  (Ctrl+F)" autocomplete="off"></label>
   <div class="vsw" id="vsw" role="group" aria-label="Vista">
     <button data-v="cards" title="Vista de tarjetas (tecla V)" aria-label="Tarjetas"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg></button>
     <button data-v="list" title="Vista de lista compacta (tecla V)" aria-label="Lista"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg></button>
@@ -616,7 +616,7 @@ main{container-type:inline-size}
         <div class="field"><label>Tipo de comprobación</label>
           <div class="seg t-kind" id="tKind"><button type="button" data-k="ping" class="on">Ping</button><button type="button" data-k="tcp">Puerto TCP</button><button type="button" data-k="http">Web</button></div>
           <span class="hint" id="tKindHint"></span></div>
-        <div class="field" id="fHost"><label>IP o nombre de host</label><input class="inp" id="tHost" placeholder="10.64.12.1" style="font-family:var(--mono)" autocomplete="off"></div>
+        <div class="field" id="fHost"><label>IP o nombre de host</label><input class="inp" id="tHost" placeholder="192.0.2.10" style="font-family:var(--mono)" autocomplete="off"></div>
         <div id="fTcp" style="display:none">
           <div class="row2">
             <div class="field"><label>Puerto</label><input class="inp" id="tPort" type="number" min="1" max="65535" list="portList" placeholder="3389" style="font-family:var(--mono)"><datalist id="portList"></datalist></div>
@@ -644,7 +644,7 @@ main{container-type:inline-size}
         </details>
       </div>
       <div id="tMany" style="display:none">
-        <div class="field"><label>Una por línea</label><textarea class="inp" id="tBulk" placeholder="10.64.12.1 Router sede&#10;Switch planta 2;172.17.16.205&#10;10.225.146.130"></textarea><span class="hint">Formato libre: "IP nombre", "nombre;IP" o sólo la IP. Puertos: "10.0.0.5:3389 Servidor". Webs: "https://intranet/ Intranet". También puedes pegar líneas de ping.</span></div>
+        <div class="field"><label>Una por línea</label><textarea class="inp" id="tBulk" placeholder="192.0.2.1 Router&#10;Switch principal;192.0.2.20&#10;192.0.2.30"></textarea><span class="hint">Formato libre: "IP nombre", "nombre;IP" o sólo la IP. Puertos: "10.0.0.5:3389 Servidor". Webs: "https://intranet/ Intranet". También puedes pegar líneas de ping.</span></div>
       </div>
       <div class="row3">
         <div class="field"><label>Grupo</label><input class="inp" id="tGroup" list="groupList" placeholder="Sin grupo" autocomplete="off"><datalist id="groupList"></datalist></div>
@@ -801,7 +801,7 @@ main{container-type:inline-size}
   <div class="dlg-h"><h3>Escanear red</h3><button class="x" data-close>✕</button></div>
   <div class="dlg-b">
     <form class="tr-bar" id="scForm">
-      <input class="inp" id="scRange" placeholder="192.168.3.1 - 192.168.3.254   ·   192.168.3.1-254   ·   192.168.3.0/24" autocomplete="off">
+      <input class="inp" id="scRange" placeholder="192.168.1.1 - 192.168.1.254   ·   192.168.1.1-254   ·   192.168.1.0/24" autocomplete="off">
       <button class="btn primary" id="scGo" type="submit">Escanear</button>
     </form>
     <div class="sc-nets" id="scNets"></div>
@@ -877,7 +877,7 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp
 const S = { seq:0, ev:0, targets:[], byId:{}, buf:{}, epoch:{}, events:[], settings:{}, loaded:false,
             filter:"", filterRange:null, stateFilter:null, evFilter:"all", evClearSeq:0,
             unseen:0, detailId:null, range:300, cards:{}, rows:{}, tiles:{}, layoutSig:"", nocSig:"", lastGroup:"",
-            view:"cards", noc:false, sort:{k:"", asc:true} };
+            view:"cards", noc:false, sort:{k:"", asc:true}, warnSeq:0 };
 // vista, orden y modo pantalla se guardan en config.json: el puerto local cambia en cada arranque y con él el localStorage
 const parseSort = s => { const m = /^(name|lat|state|loss):(asc|desc)$/.exec(s || ""); return m ? {k:m[1], asc:m[2] === "asc"} : {k:"", asc:true}; };
 
@@ -1301,6 +1301,8 @@ async function poll(){
     const av = r.update && r.update.available;
     if (av !== S.updAvail){ S.updAvail = av; $("#updVer").textContent = av || ""; }
     $("#updBar").classList.toggle("show", !!av && S.updHidden !== av);
+    const w = r.warning;
+    if (w && w.seq > S.warnSeq){ S.warnSeq = w.seq; if (w.text) toast("bad", "Revisa la configuración", w.text, 30000); }
     const prevSettingsTheme = S.settings.theme;
     S.settings = r.settings;
     if (!S.loaded || prevSettingsTheme !== r.settings.theme) applyTheme(r.settings.theme);

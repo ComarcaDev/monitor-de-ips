@@ -6,7 +6,8 @@ Si encuentras una vulnerabilidad, **no abras una incidencia pública**. Usa el a
 
 ## Qué hace el programa con tus datos
 
-- El servidor de la interfaz escucha **sólo en `localhost`**, en un puerto aleatorio, y cada llamada exige un token que cambia en cada arranque.
+- El servidor de la interfaz escucha **sólo en `localhost`** y rechaza cualquier conexión que no venga de este equipo. Usa un puerto aleatorio y cada llamada exige un token que cambia en cada arranque.
+- Las conexiones HTTPS del programa usan TLS 1.2/1.3. TLS 1.0/1.1 sólo se usa, en una conexión aparte, para una comprobación web cuyo equipo no admite nada más moderno.
 - Todos los datos (`config.json`, historial, logs y exportes) se guardan **en tu equipo**: junto al `.exe` en la versión portable o en `%APPDATA%\MonitorIPs` en la instalada.
 - Conexiones a internet, aparte de las comprobaciones que tú configures:
   - **Aviso de versión nueva:** una consulta de sólo lectura al día a la API pública de Releases de GitHub. Se puede desactivar en *Ajustes*. Nunca descarga ni ejecuta nada por sí mismo.

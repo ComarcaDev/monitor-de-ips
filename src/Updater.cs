@@ -17,10 +17,12 @@ namespace MonitorIPs
     public static class Updater
     {
         const string ApiUrl = "https://api.github.com/repos/ComarcaDev/monitor-de-ips/releases/latest";
-        /// <summary>Únicos enlaces que se abren: el repositorio del proyecto (dueño actual y el anterior, que GitHub redirige).</summary>
+        /// <summary>
+        /// Únicos enlaces que se abren: el repositorio actual del proyecto. El nombre anterior de la cuenta ya no se
+        /// acepta: si alguien llegara a registrarlo, sus enlaces no deben pasar por enlaces del proyecto.
+        /// </summary>
         static readonly string[] AllowedPrefixes = {
             "https://github.com/ComarcaDev/monitor-de-ips/",
-            "https://github.com/hujeanpaes/monitor-de-ips/",   // nombre de la cuenta hasta noviembre de 2026
         };
         const long Day = 24L * 3600 * 1000;
 

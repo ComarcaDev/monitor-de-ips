@@ -10,14 +10,17 @@
     SHA256SUMS.txt                      huellas SHA-256
   Con -Publish ademas crea la etiqueta v<version> y la Release en GitHub, con las notas de la
   seccion correspondiente de CHANGELOG.md.
+  Con -Notes solo genera tambien notas.md (lo usa el workflow de GitHub Actions, que publica la Release).
 
 .EXAMPLE
   .\release.ps1              # solo genera los archivos
 .EXAMPLE
   .\release.ps1 -Publish     # genera, etiqueta y publica (desde main, sin cambios pendientes)
+.EXAMPLE
+  .\release.ps1 -Notes       # genera los archivos y notas.md, sin publicar (CI)
 #>
 [CmdletBinding()]
-param([switch]$Publish)
+param([switch]$Publish, [switch]$Notes)
 
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -95,6 +98,17 @@ $sums = Get-ChildItem $out -File | Sort-Object Name | ForEach-Object {
 
 Get-ChildItem $out -File | Sort-Object Name | Format-Table Name, @{ n = 'KB'; e = { [math]::Round($_.Length / 1KB) } } -AutoSize
 
+if ($Publish -or $Notes) {
+    Step 'Notas de la version'
+    $changelog = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CHANGELOG.md'), $utf8NoBom)
+    $section = [regex]::Match($changelog, "(?ms)^## \[?$([regex]::Escape($version))\]?[^\n]*\n(.*?)(?=^## |^\[)")
+    if (-not $section.Success) { throw "CHANGELOG.md no tiene una seccion para $version" }
+    $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'installer\release-notes.md'), $utf8NoBom)
+    $notesText = $template.Replace('{VERSION}', $version).Replace('{CHANGES}', $section.Groups[1].Value.Trim())
+    $notesFile = Join-Path $out 'notas.md'
+    [IO.File]::WriteAllText($notesFile, $notesText, $utf8NoBom)
+}
+
 if (-not $Publish) {
     Write-Host "Archivos listos en $out" -ForegroundColor Green
     Write-Host 'Para publicar: .\release.ps1 -Publish'
@@ -102,15 +116,6 @@ if (-not $Publish) {
 }
 
 # ---------------------------------------------------------------- publicacion
-Step 'Notas de la version'
-$changelog = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CHANGELOG.md'), $utf8NoBom)
-$section = [regex]::Match($changelog, "(?ms)^## \[?$([regex]::Escape($version))\]?[^\n]*\n(.*?)(?=^## |^\[)")
-if (-not $section.Success) { throw "CHANGELOG.md no tiene una seccion para $version" }
-$template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'installer\release-notes.md'), $utf8NoBom)
-$notes = $template.Replace('{VERSION}', $version).Replace('{CHANGES}', $section.Groups[1].Value.Trim())
-$notesFile = Join-Path $out 'notas.md'
-[IO.File]::WriteAllText($notesFile, $notes, $utf8NoBom)
-
 Step "Etiqueta $tag"
 git tag -a $tag -m "Monitor de IPs $version"
 git push -q origin $tag
