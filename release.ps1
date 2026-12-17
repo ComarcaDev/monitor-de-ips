@@ -104,9 +104,9 @@ if ($Publish -or $Notes) {
     $section = [regex]::Match($changelog, "(?ms)^## \[?$([regex]::Escape($version))\]?[^\n]*\n(.*?)(?=^## |^\[)")
     if (-not $section.Success) { throw "CHANGELOG.md no tiene una seccion para $version" }
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'installer\release-notes.md'), $utf8NoBom)
-    $notes = $template.Replace('{VERSION}', $version).Replace('{CHANGES}', $section.Groups[1].Value.Trim())
+    $notesText = $template.Replace('{VERSION}', $version).Replace('{CHANGES}', $section.Groups[1].Value.Trim())
     $notesFile = Join-Path $out 'notas.md'
-    [IO.File]::WriteAllText($notesFile, $notes, $utf8NoBom)
+    [IO.File]::WriteAllText($notesFile, $notesText, $utf8NoBom)
 }
 
 if (-not $Publish) {
