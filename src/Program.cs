@@ -259,6 +259,12 @@ namespace MonitorIPs
             string path = req.Url.AbsolutePath;
             try
             {
+                // Sólo este equipo: http.sys enruta por la cabecera Host, así que se comprueba también el origen real.
+                if (!IsLoopback(req.RemoteEndPoint))
+                {
+                    Send(res, 403, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Sólo se admiten conexiones desde este equipo."));
+                    return;
+                }
                 if (path == "/" || path == "/index.html")
                 {
                     Send(res, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(htmlTemplate.Replace("__TOKEN__", token)));
@@ -293,6 +299,14 @@ namespace MonitorIPs
             {
                 try { SendJson(res, 400, new Dictionary<string, object> { { "error", ex.Message } }); } catch { }
             }
+        }
+
+        static bool IsLoopback(IPEndPoint ep)
+        {
+            if (ep == null || ep.Address == null) return false;
+            IPAddress a = ep.Address;
+            if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+            return IPAddress.IsLoopback(a);
         }
 
         static void Send(HttpListenerResponse res, int code, string type, byte[] data)
