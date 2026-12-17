@@ -397,15 +397,9 @@ namespace MonitorIPs
         {
             if (!File.Exists(ConfigPath))
             {
+                // Primer arranque (o el usuario lo borró para empezar de cero): ejemplos, como siempre.
                 currentIsGood = false;
                 var first = Defaults();
-                // Si falta config.json pero hay copia buena (p. ej. se borró a mano), se recupera la copia.
-                var fromBak = TryLoadBackup();
-                if (fromBak != null)
-                {
-                    Warn("No se encontró config.json; se recuperó la última copia buena (" + Path.GetFileName(BackupPath) + ").");
-                    return fromBak;
-                }
                 first.Normalize();
                 return first;
             }
