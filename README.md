@@ -119,7 +119,7 @@ build.bat
 
 El resultado queda en `dist\MonitorIPs.exe` (si falta `src\app.ico`, lo genera `tools\make-icon.ps1`).
 
-`.\tools\smoke-test.ps1 -Exe dist\MonitorIPs.exe` hace una prueba de humo en carpetas temporales (arranque, `config.json` dañado o bloqueado, servidor sólo local) sin tocar tu configuración.
+`.\tools\smoke-test.ps1 -Exe dist\MonitorIPs.exe` hace una prueba de humo en carpetas temporales (arranque, `config.json` dañado o bloqueado, servidor sólo local, avisos por Telegram contra un servidor simulado y, si hay `openssl.exe`, un equipo que sólo admite TLS 1.0) sin tocar tu configuración.
 
 **Integración continua:** cada push y PR compila en GitHub Actions (Windows, mismo `csc.exe`), genera los archivos con `release.ps1` y pasa la prueba de humo ([build.yml](.github/workflows/build.yml)).
 

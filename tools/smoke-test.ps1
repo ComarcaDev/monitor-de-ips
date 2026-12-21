@@ -11,6 +11,12 @@
     3. config.json dañado con copia buena: carga config.json.bak y avisa.
     4. config.json bloqueado por otro programa: no lo modifica ni crea copias.
     5. Servidor local: responde en localhost y rechaza (403) una petición que llega por otra IP del equipo.
+    6. Avisos por Telegram (contra un servidor simulado en este equipo): muchas caídas a la vez con nombres
+       largos llegan completas, repartidas en mensajes que no superan el límite de Telegram (4096 caracteres).
+    7. Comprobación web de un equipo antiguo que sólo admite TLS 1.0 (servidor de prueba con openssl.exe):
+       responde «en línea» con el certificado aceptado, sigue fallando si no se aceptan certificados no
+       válidos, y un servidor TLS 1.2 normal también responde. Se omite si no hay openssl.exe o si el propio
+       Windows no admite TLS 1.0 como cliente.
   Lo usa el workflow de GitHub Actions; también se puede ejecutar a mano:
     .\tools\smoke-test.ps1 -Exe dist\MonitorIPs.exe
 #>
@@ -82,6 +88,44 @@ function Read-Config([string]$path) {
 }
 
 function Get-StateTargets($state) { return @($state.targets | ForEach-Object { $_.name }) }
+
+function Get-FreePort {
+    $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+    $l.Start(); $p = $l.LocalEndpoint.Port; $l.Stop()
+    return $p
+}
+
+function Wait-Port([int]$port, [int]$seconds = 15) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
+        $c = New-Object Net.Sockets.TcpClient
+        try { $c.Connect('127.0.0.1', $port); return $true } catch { Start-Sleep -Milliseconds 300 } finally { $c.Close() }
+    }
+    return $false
+}
+
+# Ejecuta un programa externo sin que su salida de errores corte el script (ErrorActionPreference = Stop).
+function Invoke-Native([string]$exe, [string[]]$arguments) {
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $out = & $exe @arguments 2>&1 | Out-String; return @{ Code = $LASTEXITCODE; Out = $out } }
+    finally { $ErrorActionPreference = $old }
+}
+
+# Escribe config.json (modo portable) con los objetivos y ajustes indicados.
+function Write-Config([string]$dir, $cfg) {
+    [IO.File]::WriteAllText((Join-Path $dir 'config.json'), ($cfg | ConvertTo-Json -Depth 6), $utf8)
+}
+
+# Espera hasta que $test devuelva $true con el estado de /api/state, o hasta $seconds. Devuelve el último estado.
+function Wait-State($m, [scriptblock]$test, [int]$seconds) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    do {
+        $state = Invoke-Api $m '/api/state'
+        if (& $test $state) { return $state }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+    return $state
+}
 
 New-Item -ItemType Directory -Force $root | Out-Null
 try {
@@ -176,6 +220,142 @@ try {
             if ($code -ne -1) { Check ($code -eq 403) "rechaza la petición que llega por $ip (respuesta $code)" }
         }
     } finally { Stop-Monitor $m }
+
+    # ------------------------------------------------------------------ 6. Telegram: mensajes dentro del límite
+    Step '6. Avisos por Telegram: muchas caídas a la vez caben en mensajes válidos'
+    $dir = New-Case 'telegram'
+    $tgPort = Get-FreePort
+    $tgDir = Join-Path $dir 'tg'
+    New-Item -ItemType Directory -Force $tgDir | Out-Null
+    # Servidor simulado de la API de Telegram: guarda cada petición y responde ok.
+    $tgJob = Start-Job -ArgumentList $tgPort, $tgDir -ScriptBlock {
+        param($port, $out)
+        $l = New-Object Net.HttpListener
+        $l.Prefixes.Add("http://localhost:$port/")
+        $l.Start()
+        $n = 0
+        while ($true) {
+            $ctx = $l.GetContext()
+            $body = (New-Object IO.StreamReader($ctx.Request.InputStream, [Text.Encoding]::UTF8)).ReadToEnd()
+            $n++
+            [IO.File]::WriteAllText((Join-Path $out ('{0:D4}.txt' -f $n)), $ctx.Request.Url.AbsolutePath + "`n" + $body, (New-Object Text.UTF8Encoding $false))
+            $bytes = [Text.Encoding]::UTF8.GetBytes('{"ok":true,"result":{"message_id":1}}')
+            $ctx.Response.ContentType = 'application/json'
+            $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+            $ctx.Response.Close()
+        }
+    }
+    try {
+        Check (Wait-Port $tgPort 20) 'arranca el servidor simulado de Telegram'
+        Add-Type -AssemblyName System.Security
+        $entropy = [Text.Encoding]::UTF8.GetBytes('MonitorIPs.Telegram.v1')
+        $tokenEnc = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect(
+            [Text.Encoding]::UTF8.GetBytes('123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'), $entropy, 'CurrentUser'))
+        $count = 30
+        $targets = @(1..$count | ForEach-Object {
+            @{ Id = "tg$_"; Name = ("Equipo de prueba numero $_ " + ('x' * 140)); Host = "192.0.2.$_"; Group = ''; IntervalMs = 1000; Check = 'ping'; DownAfter = 1 }
+        })
+        Write-Config $dir @{
+            Targets = $targets; TimeoutMs = 300; UpdateCheck = $false; HistoryDays = 7
+            TelegramEnabled = $true; TelegramTokenEnc = $tokenEnc; TelegramBot = '@prueba'
+            TelegramChats = @(@{ Id = '12345'; Name = 'Prueba' })
+            TelegramDown = $true; TelegramUp = $false; TelegramCert = $false; TelegramAllGroups = $true; TelegramMinDownMin = 0
+        }
+        $env:MONITORIPS_TG_API = "http://localhost:$tgPort"
+        try { $m = Start-Monitor $dir } finally { Remove-Item Env:\MONITORIPS_TG_API -ErrorAction SilentlyContinue }
+        try {
+            $seen = @{}; $texts = @()
+            $deadline = (Get-Date).AddSeconds(90)
+            while ((Get-Date) -lt $deadline -and $seen.Count -lt $count) {
+                Start-Sleep -Seconds 2
+                $seen = @{}; $texts = @()
+                foreach ($f in @(Get-ChildItem $tgDir -Filter '*.txt' | Sort-Object Name)) {
+                    $raw = [IO.File]::ReadAllText($f.FullName, $utf8)
+                    if (-not $raw.StartsWith('/bot')) { continue }
+                    if (-not $raw.Substring(0, $raw.IndexOf("`n")).EndsWith('/sendMessage')) { continue }
+                    $msg = $raw.Substring($raw.IndexOf("`n") + 1) | ConvertFrom-Json
+                    $texts += [string]$msg.text
+                    foreach ($mm in [regex]::Matches([string]$msg.text, 'numero (\d+) x')) { $seen[$mm.Groups[1].Value] = $true }
+                }
+            }
+            Check ($texts.Count -ge 2) "reparte los avisos en varios mensajes ($($texts.Count))"
+            $long = @($texts | Where-Object { $_.Length -gt 4096 })
+            Check ($long.Count -eq 0) ('ningún mensaje supera 4096 caracteres (el más largo: ' + (($texts | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum) + ')')
+            Check ($seen.Count -eq $count) "llegan las $count caídas ($($seen.Count))"
+        } finally { Stop-Monitor $m }
+    } finally {
+        Stop-Job $tgJob -ErrorAction SilentlyContinue
+        Remove-Job $tgJob -Force -ErrorAction SilentlyContinue
+    }
+
+    # ------------------------------------------------------------------ 7. equipo antiguo con TLS 1.0
+    Step '7. Comprobación web de un equipo antiguo (sólo TLS 1.0)'
+    $openssl = @("$env:ProgramFiles\Git\mingw64\bin\openssl.exe", "$env:ProgramFiles\OpenSSL\bin\openssl.exe",
+                 "$env:ProgramFiles\Git\usr\bin\openssl.exe") + @(Get-Command openssl.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) |
+        Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $openssl) { Write-Warning 'No se encontró openssl.exe: se omite la prueba de TLS 1.0.' }
+    else {
+        Write-Host "    openssl: $openssl ($((Invoke-Native $openssl @('version')).Out.Trim()))"
+        $dir = New-Case 'tls'
+        $cert = Join-Path $dir 'cert.pem'; $key = Join-Path $dir 'key.pem'; $cnf = Join-Path $dir 'req.cnf'
+        [IO.File]::WriteAllText($cnf, "[req]`ndistinguished_name = dn`nprompt = no`n[dn]`nCN = localhost`n", $utf8)
+        $r = Invoke-Native $openssl @('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', $key, '-out', $cert, '-days', '2', '-config', $cnf)
+        if ($r.Code -ne 0 -or -not (Test-Path $cert)) { Check $false "openssl genera un certificado de prueba: $($r.Out)" }
+        else {
+            $oldPort = Get-FreePort; $newPort = Get-FreePort
+            while ($newPort -eq $oldPort) { $newPort = Get-FreePort }
+            $servers = @()
+            try {
+                # -www responde a cualquier GET con una página de estado (HTTP/1.0 200).
+                $servers += Start-Process $openssl -PassThru -WindowStyle Hidden -ArgumentList @('s_server', '-accept', "127.0.0.1:$oldPort",
+                    '-cert', "`"$cert`"", '-key', "`"$key`"", '-tls1', '-cipher', 'DEFAULT:@SECLEVEL=0', '-www', '-quiet')
+                $servers += Start-Process $openssl -PassThru -WindowStyle Hidden -ArgumentList @('s_server', '-accept', "127.0.0.1:$newPort",
+                    '-cert', "`"$cert`"", '-key', "`"$key`"", '-tls1_2', '-www', '-quiet')
+                Check ((Wait-Port $oldPort) -and (Wait-Port $newPort)) 'arrancan los servidores de prueba (TLS 1.0 y TLS 1.2)'
+
+                # ¿Este Windows admite TLS 1.0 como cliente? Si no, la prueba no puede hacerse aquí.
+                $tls10 = $false
+                $tcp = New-Object Net.Sockets.TcpClient
+                try {
+                    $tcp.Connect('127.0.0.1', $oldPort)
+                    $cb = [Net.Security.RemoteCertificateValidationCallback] { param($a, $b, $c, $d) $true }
+                    $ssl = New-Object Net.Security.SslStream($tcp.GetStream(), $false, $cb)
+                    $ssl.AuthenticateAsClient('localhost', $null, [Security.Authentication.SslProtocols]::Tls, $false)
+                    $tls10 = $ssl.SslProtocol -eq [Security.Authentication.SslProtocols]::Tls
+                    $ssl.Dispose()
+                } catch { Write-Host "    TLS 1.0 desde PowerShell: $($_.Exception.GetBaseException().Message)" }
+                finally { $tcp.Close() }
+                $os = (Get-CimInstance Win32_OperatingSystem).Caption
+
+                if (-not $tls10) { Write-Warning "Este Windows ($os) no admite TLS 1.0 como cliente: se omite la prueba del equipo antiguo." }
+                else {
+                    Write-Host "    $os admite TLS 1.0 como cliente"
+                    Write-Config $dir @{
+                        UpdateCheck = $false; HistoryDays = 7
+                        Targets = @(
+                            @{ Id = 'old'; Name = 'Antiguo'; Check = 'http'; Url = "https://127.0.0.1:$oldPort/"; Insecure = $true; IntervalMs = 5000; DownAfter = 1 },
+                            @{ Id = 'strict'; Name = 'Antiguo estricto'; Check = 'http'; Url = "https://127.0.0.1:$oldPort/estricto"; Insecure = $false; IntervalMs = 5000; DownAfter = 1 },
+                            @{ Id = 'new'; Name = 'Moderno'; Check = 'http'; Url = "https://127.0.0.1:$newPort/"; Insecure = $true; IntervalMs = 5000; DownAfter = 1 }
+                        )
+                    }
+                    $m = Start-Monitor $dir
+                    try {
+                        $byName = { param($st, $n) @($st.targets | Where-Object { $_.name -eq $n })[0] }
+                        $state = Wait-State $m {
+                            param($st)
+                            ((& $byName $st 'Antiguo').state -eq 'up') -and ((& $byName $st 'Moderno').state -eq 'up') -and ((& $byName $st 'Antiguo estricto').state -eq 'down')
+                        } 45
+                        $old = & $byName $state 'Antiguo'; $strict = & $byName $state 'Antiguo estricto'; $new = & $byName $state 'Moderno'
+                        Check ($old.state -eq 'up') "el equipo con sólo TLS 1.0 responde en línea (estado $($old.state), $($old.error))"
+                        Check ($strict.state -eq 'down') "sin «aceptar certificados no válidos» sigue fallando (estado $($strict.state), $($strict.short))"
+                        Check ($new.state -eq 'up') "el servidor TLS 1.2 responde en línea (estado $($new.state), $($new.error))"
+                    } finally { Stop-Monitor $m }
+                }
+            } finally {
+                foreach ($s in $servers) { try { if (-not $s.HasExited) { $s.Kill() } } catch { } }
+            }
+        }
+    }
 }
 finally {
     Get-Process MonitorIPs -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root*" } | ForEach-Object { try { $_.Kill() } catch { } }
