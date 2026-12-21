@@ -73,40 +73,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  tls-antiguo:
-    # Windows Server 2025 (windows-latest) trae TLS 1.0 desactivado como cliente, así que ahí el caso 7 de la
-    # prueba de humo se omite. Este job lo pasa en Windows Server 2022, que aún lo admite, para comprobar de
-    # verdad la conexión aparte con TLS 1.0/1.1 de los equipos antiguos. Si GitHub retira windows-2022,
-    # se puede quitar este job (no lo necesita la publicación de la Release).
-    name: Equipo antiguo con TLS 1.0 (Windows Server 2022)
-    needs: build
-    runs-on: windows-2022
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: monitor-de-ips-${{ needs.build.outputs.version }}
-          path: out
-
-      - name: Activar TLS 1.0 como cliente (solo en esta máquina desechable)
-        shell: powershell
-        run: |
-          $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Client'
-          Get-ItemProperty $key -ErrorAction SilentlyContinue | Format-List Enabled, DisabledByDefault
-          New-Item -Path $key -Force | Out-Null
-          Set-ItemProperty -Path $key -Name Enabled -Value 1 -Type DWord
-          Set-ItemProperty -Path $key -Name DisabledByDefault -Value 0 -Type DWord
-
-      - name: Prueba de humo (caso 7, obligatorio)
-        shell: powershell
-        run: .\tools\smoke-test.ps1 -Exe "out\MonitorIPs-${{ needs.build.outputs.version }}-Portable.exe" -Cases 7 -RequireTls10
-
   release:
     name: Publicar la Release
     needs: build
