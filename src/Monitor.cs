@@ -134,10 +134,13 @@ namespace MonitorIPs
                 {
                     bool changed = rt.Cfg.Key != spec.Key;
                     var c = rt.Cfg;
-                    c.Name = spec.Name; c.Group = spec.Group; c.IntervalMs = spec.IntervalMs; c.Host = spec.Host;
-                    c.Check = spec.Check; c.Port = spec.Port; c.Url = spec.Url; c.Expect = spec.Expect;
-                    c.Keyword = spec.Keyword; c.Insecure = spec.Insecure; c.TimeoutMs = spec.TimeoutMs;
-                    c.HighLatencyMs = spec.HighLatencyMs; c.DownAfter = spec.DownAfter;
+                    lock (cfg)   // que Store.Save y AppConfig.Normalize no vean la edición a medias
+                    {
+                        c.Name = spec.Name; c.Group = spec.Group; c.IntervalMs = spec.IntervalMs; c.Host = spec.Host;
+                        c.Check = spec.Check; c.Port = spec.Port; c.Url = spec.Url; c.Expect = spec.Expect;
+                        c.Keyword = spec.Keyword; c.Insecure = spec.Insecure; c.TimeoutMs = spec.TimeoutMs;
+                        c.HighLatencyMs = spec.HighLatencyMs; c.DownAfter = spec.DownAfter;
+                    }
                     if (changed) { rt.Reset(); lock (rt.Lock) { rt.CertExpires = null; rt.CertSubject = null; rt.ErrShort = null; } }
                     rt.Wake.Set();
                     result = rt.Cfg;
