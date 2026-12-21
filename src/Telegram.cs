@@ -31,6 +31,12 @@ namespace MonitorIPs
         class Batch { public List<Item> Items; public HashSet<string> Done = new HashSet<string>(); public bool Silent; }
 
         const int BatchWindowMs = 10000, MaxQueue = 200, MaxPerMessage = 25;
+        /// <summary>
+        /// Tope de longitud de un mensaje. Telegram admite 4096 caracteres (después de quitar las etiquetas HTML) y
+        /// responde 400 a uno más largo; un 400 cuenta como error permanente y el lote se perdía. Se mide el HTML
+        /// completo, que siempre es más largo que el texto visible, con margen.
+        /// </summary>
+        const int MaxMessageChars = 3900;
         static readonly byte[] Entropy = Encoding.UTF8.GetBytes("MonitorIPs.Telegram.v1");
         static readonly object sync = new object();
         static readonly List<Item> queue = new List<Item>();
@@ -155,6 +161,8 @@ namespace MonitorIPs
                 {
                     if (queue.Count == 0 || now - batchStart < BatchWindowMs) return;
                     var items = queue.Take(MaxPerMessage).ToList();
+                    // Que el mensaje quepa aunque se envíe con retraso (el aviso «con retraso» alarga cada línea).
+                    while (items.Count > 1 && Compose(items, long.MaxValue).Length > MaxMessageChars) items.RemoveAt(items.Count - 1);
                     queue.RemoveRange(0, items.Count);
                     if (queue.Count > 0) batchStart = now - BatchWindowMs;   // el resto sale en el siguiente ciclo
                     current = new Batch { Items = items, Silent = InQuiet(DateTime.Now) };
@@ -221,27 +229,30 @@ namespace MonitorIPs
             return sb.ToString();
         }
 
+        /// <summary>Recorta un texto largo (nombre, URL, detalle) para que un solo aviso no supere el límite de Telegram.</summary>
+        static string Cut(string s, int max) { return s == null || s.Length <= max ? s : s.Substring(0, max - 1) + "…"; }
+
         static string Single(Item i, long now)
         {
-            string where = "<code>" + Util.Html(i.Sub) + "</code> · " + Util.Html(i.Kind) + (string.IsNullOrEmpty(i.Group) ? "" : " · " + Util.Html(i.Group));
+            string where = "<code>" + Util.Html(Cut(i.Sub, 300)) + "</code> · " + Util.Html(i.Kind) + (string.IsNullOrEmpty(i.Group) ? "" : " · " + Util.Html(Cut(i.Group, 100)));
             string late = Late(i, now);
             switch (i.Type)
             {
                 case "down":
-                    return "🔴 <b>" + Util.Html(i.Name) + "</b> sin respuesta\n" + where + " · desde las " + Hm(i.T)
-                         + (string.IsNullOrEmpty(i.Detail) ? "" : "\n" + Util.Html(i.Detail)) + late;
+                    return "🔴 <b>" + Util.Html(Cut(i.Name, 150)) + "</b> sin respuesta\n" + where + " · desde las " + Hm(i.T)
+                         + (string.IsNullOrEmpty(i.Detail) ? "" : "\n" + Util.Html(Cut(i.Detail, 600))) + late;
                 case "up":
-                    return "🟢 <b>" + Util.Html(i.Name) + "</b> recuperada · estuvo caída <b>" + Util.FormatDuration(i.Duration) + "</b>\n" + where + late;
+                    return "🟢 <b>" + Util.Html(Cut(i.Name, 150)) + "</b> recuperada · estuvo caída <b>" + Util.FormatDuration(i.Duration) + "</b>\n" + where + late;
                 default:
-                    return "🟠 <b>" + Util.Html(i.Name) + "</b> · " + Util.Html(i.Detail) + "\n" + where + late;
+                    return "🟠 <b>" + Util.Html(Cut(i.Name, 150)) + "</b> · " + Util.Html(Cut(i.Detail, 600)) + "\n" + where + late;
             }
         }
 
         static string Line(Item i, long now)
         {
-            string tail = i.Type == "down" ? " · desde las " + Hm(i.T) : i.Type == "up" ? " · caída " + Util.FormatDuration(i.Duration) : " · " + Util.Html(i.Detail);
+            string tail = i.Type == "down" ? " · desde las " + Hm(i.T) : i.Type == "up" ? " · caída " + Util.FormatDuration(i.Duration) : " · " + Util.Html(Cut(i.Detail, 200));
             string ico = i.Type == "down" ? "🔴" : i.Type == "up" ? "🟢" : "🟠";
-            return ico + " <b>" + Util.Html(i.Name) + "</b> · <code>" + Util.Html(i.Sub) + "</code>" + tail + Late(i, now);
+            return ico + " <b>" + Util.Html(Cut(i.Name, 150)) + "</b> · <code>" + Util.Html(Cut(i.Sub, 300)) + "</code>" + tail + Late(i, now);
         }
 
         /// <summary>Si el aviso sale tarde (sin conexión), lo indica con la hora real.</summary>

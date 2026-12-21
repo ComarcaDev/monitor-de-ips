@@ -134,10 +134,13 @@ namespace MonitorIPs
                 {
                     bool changed = rt.Cfg.Key != spec.Key;
                     var c = rt.Cfg;
-                    c.Name = spec.Name; c.Group = spec.Group; c.IntervalMs = spec.IntervalMs; c.Host = spec.Host;
-                    c.Check = spec.Check; c.Port = spec.Port; c.Url = spec.Url; c.Expect = spec.Expect;
-                    c.Keyword = spec.Keyword; c.Insecure = spec.Insecure; c.TimeoutMs = spec.TimeoutMs;
-                    c.HighLatencyMs = spec.HighLatencyMs; c.DownAfter = spec.DownAfter;
+                    lock (cfg)   // que Store.Save y AppConfig.Normalize no vean la edición a medias
+                    {
+                        c.Name = spec.Name; c.Group = spec.Group; c.IntervalMs = spec.IntervalMs; c.Host = spec.Host;
+                        c.Check = spec.Check; c.Port = spec.Port; c.Url = spec.Url; c.Expect = spec.Expect;
+                        c.Keyword = spec.Keyword; c.Insecure = spec.Insecure; c.TimeoutMs = spec.TimeoutMs;
+                        c.HighLatencyMs = spec.HighLatencyMs; c.DownAfter = spec.DownAfter;
+                    }
                     if (changed) { rt.Reset(); lock (rt.Lock) { rt.CertExpires = null; rt.CertSubject = null; rt.ErrShort = null; } }
                     rt.Wake.Set();
                     result = rt.Cfg;
@@ -217,19 +220,25 @@ namespace MonitorIPs
             lock (cfg) return cfg.Trash.Count;
         }
 
-        /// <summary>Recupera de la papelera (ids == null: todo).</summary>
-        public int Restore(List<string> ids)
+        /// <summary>
+        /// Recupera de la papelera (ids == null: todo). Lo que ya se vuelve a vigilar (misma comprobación añadida de
+        /// nuevo) se queda en la papelera, igual que no se puede añadir dos veces: skipped cuenta esas.
+        /// </summary>
+        public int Restore(List<string> ids, out int skipped)
         {
             var restored = new List<TargetConfig>();
+            skipped = 0;
             lock (targets)
             {
                 lock (cfg)
                 {
                     var items = cfg.Trash.Where(x => ids == null || ids.Contains(x.Target.Id)).OrderBy(x => x.DeletedAt).ToList();
+                    var keys = new HashSet<string>(targets.Select(x => x.Cfg.Key));
                     foreach (var it in items)
                     {
-                        cfg.Trash.Remove(it);
                         var t = it.Target;
+                        if (!keys.Add(t.Key)) { skipped++; continue; }
+                        cfg.Trash.Remove(it);
                         if (cfg.Targets.Any(x => x.Id == t.Id)) t.Id = new TargetConfig().Id;
                         cfg.Targets.Add(t);
                         restored.Add(t);

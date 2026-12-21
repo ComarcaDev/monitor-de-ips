@@ -237,37 +237,42 @@ namespace MonitorIPs
 
         public void Normalize()
         {
-            if (Targets == null) Targets = new List<TargetConfig>();
-            if (Trash == null) Trash = new List<TrashItem>();
-            PurgeExpiredTrash();
-            if (TimeoutMs < 200) TimeoutMs = 200;
-            if (TimeoutMs > 10000) TimeoutMs = 10000;
-            if (DownAfter < 1) DownAfter = 1;
-            if (DownAfter > 50) DownAfter = 50;
-            if (HighLatencyMs < 1) HighLatencyMs = 1;
-            if (HistoryDays == 0) HistoryDays = 90;          // config antigua sin el campo
-            if (HistoryDays < 7) HistoryDays = 7;
-            if (HistoryDays > 365) HistoryDays = 365;
-            if (Theme != "light") Theme = "dark";
-            if (View != "list") View = "cards";
-            if (TelegramTokenEnc == null) TelegramTokenEnc = "";
-            if (TelegramBot == null) TelegramBot = "";
-            if (TelegramChats == null) TelegramChats = new List<TelegramChat>();
-            TelegramChats = TelegramChats.Where(c => c != null && !string.IsNullOrWhiteSpace(c.Id)).ToList();
-            if (TelegramGroups == null) TelegramGroups = new List<string>();
-            if (TelegramMinDownMin < 0) TelegramMinDownMin = 0;
-            if (TelegramMinDownMin > 1440) TelegramMinDownMin = 1440;
-            if (!IsHhMm(TelegramQuietFrom) || !IsHhMm(TelegramQuietTo)) { TelegramQuietFrom = ""; TelegramQuietTo = ""; }
-            if (ListSort == null || !System.Text.RegularExpressions.Regex.IsMatch(ListSort, "^(name|lat|state|loss):(asc|desc)$")) ListSort = "";
-            foreach (var t in Targets)
+            // También se llama desde los hilos de la API mientras el motor añade, quita o edita comprobaciones:
+            // se toma el mismo cerrojo que usan el motor y Store.Save.
+            lock (this)
             {
-                if (string.IsNullOrEmpty(t.Id)) t.Id = Guid.NewGuid().ToString("N").Substring(0, 10);
-                if (t.Name == null) t.Name = "";
-                if (t.Group == null) t.Group = "";
-                if (t.Host == null) t.Host = "";
-                if (t.IntervalMs < 250) t.IntervalMs = 250;
-                if (t.IntervalMs > 600000) t.IntervalMs = 600000;
-                try { t.NormalizeCheck(); } catch { t.Check = "ping"; t.Port = 0; } // dato corrupto: se vigila por ping
+                if (Targets == null) Targets = new List<TargetConfig>();
+                if (Trash == null) Trash = new List<TrashItem>();
+                PurgeExpiredTrash();
+                if (TimeoutMs < 200) TimeoutMs = 200;
+                if (TimeoutMs > 10000) TimeoutMs = 10000;
+                if (DownAfter < 1) DownAfter = 1;
+                if (DownAfter > 50) DownAfter = 50;
+                if (HighLatencyMs < 1) HighLatencyMs = 1;
+                if (HistoryDays == 0) HistoryDays = 90;          // config antigua sin el campo
+                if (HistoryDays < 7) HistoryDays = 7;
+                if (HistoryDays > 365) HistoryDays = 365;
+                if (Theme != "light") Theme = "dark";
+                if (View != "list") View = "cards";
+                if (TelegramTokenEnc == null) TelegramTokenEnc = "";
+                if (TelegramBot == null) TelegramBot = "";
+                if (TelegramChats == null) TelegramChats = new List<TelegramChat>();
+                TelegramChats = TelegramChats.Where(c => c != null && !string.IsNullOrWhiteSpace(c.Id)).ToList();
+                if (TelegramGroups == null) TelegramGroups = new List<string>();
+                if (TelegramMinDownMin < 0) TelegramMinDownMin = 0;
+                if (TelegramMinDownMin > 1440) TelegramMinDownMin = 1440;
+                if (!IsHhMm(TelegramQuietFrom) || !IsHhMm(TelegramQuietTo)) { TelegramQuietFrom = ""; TelegramQuietTo = ""; }
+                if (ListSort == null || !System.Text.RegularExpressions.Regex.IsMatch(ListSort, "^(name|lat|state|loss):(asc|desc)$")) ListSort = "";
+                foreach (var t in Targets)
+                {
+                    if (string.IsNullOrEmpty(t.Id)) t.Id = Guid.NewGuid().ToString("N").Substring(0, 10);
+                    if (t.Name == null) t.Name = "";
+                    if (t.Group == null) t.Group = "";
+                    if (t.Host == null) t.Host = "";
+                    if (t.IntervalMs < 250) t.IntervalMs = 250;
+                    if (t.IntervalMs > 600000) t.IntervalMs = 600000;
+                    try { t.NormalizeCheck(); } catch { t.Check = "ping"; t.Port = 0; } // dato corrupto: se vigila por ping
+                }
             }
         }
 

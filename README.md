@@ -105,7 +105,7 @@ Los exportes CSV (menú ⋮ y ventana *Disponibilidad*) y el informe PDF abren e
 | `exports\` | Carpeta propuesta la primera vez para exportes CSV e informes PDF. |
 
 - La interfaz sólo acepta conexiones de este equipo (`localhost`), en un puerto aleatorio y con un token por sesión.
-- Las conexiones HTTPS usan TLS 1.2/1.3. Sólo si una comprobación web es de un equipo antiguo que no lo admite, esa comprobación se repite con TLS 1.0/1.1, sin afectar al resto.
+- Las conexiones HTTPS usan TLS 1.2/1.3. Sólo si una comprobación web es de un equipo antiguo que no lo admite, esa comprobación se repite con TLS 1.0/1.1, sin afectar al resto. Para eso Windows tiene que permitir TLS 1.0/1.1 como cliente: si está desactivado (registro SCHANNEL o directivas de la empresa), esa comprobación sale como «ERROR TLS».
 - A internet sólo salen las comprobaciones que configures, la consulta diaria de versión nueva a GitHub (desactivable) y, si los activas, los avisos a `api.telegram.org`. El token del bot se guarda cifrado con DPAPI.
 - Detalles y cómo avisar de un problema de seguridad: [SECURITY.md](SECURITY.md).
 
@@ -119,7 +119,7 @@ build.bat
 
 El resultado queda en `dist\MonitorIPs.exe` (si falta `src\app.ico`, lo genera `tools\make-icon.ps1`).
 
-`.\tools\smoke-test.ps1 -Exe dist\MonitorIPs.exe` hace una prueba de humo en carpetas temporales (arranque, `config.json` dañado o bloqueado, servidor sólo local) sin tocar tu configuración.
+`.\tools\smoke-test.ps1 -Exe dist\MonitorIPs.exe` hace una prueba de humo en carpetas temporales (arranque, `config.json` dañado o bloqueado, servidor sólo local, avisos por Telegram contra un servidor simulado y, si hay `openssl.exe` y este Windows admite TLS 1.0, un equipo que sólo admite TLS 1.0) sin tocar tu configuración. `-Cases 7 -RequireTls10` pasa sólo ese último caso y falla si no se puede hacer.
 
 **Integración continua:** cada push y PR compila en GitHub Actions (Windows, mismo `csc.exe`), genera los archivos con `release.ps1` y pasa la prueba de humo ([build.yml](.github/workflows/build.yml)).
 

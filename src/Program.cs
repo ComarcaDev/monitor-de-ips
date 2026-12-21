@@ -13,14 +13,14 @@ using System.Web.Script.Serialization;
 
 [assembly: AssemblyTitle("Monitor de IPs")]
 [assembly: AssemblyProduct("Monitor de IPs")]
-[assembly: AssemblyVersion("1.12.0.0")]
-[assembly: AssemblyFileVersion("1.12.0.0")]
+[assembly: AssemblyVersion("1.12.1.0")]
+[assembly: AssemblyFileVersion("1.12.1.0")]
 
 namespace MonitorIPs
 {
     static class Program
     {
-        const string Version = "1.12.0";
+        const string Version = "1.12.1";
         static string token;
         static int port;
         static HttpListener listener;
@@ -392,7 +392,11 @@ namespace MonitorIPs
                 case "/api/trash":
                     return new Dictionary<string, object> { { "items", engine.TrashList() }, { "days", AppConfig.TrashDays } };
                 case "/api/trash/restore":
-                    return new Dictionary<string, object> { { "restored", engine.Restore(Ids(b)) } };
+                {
+                    int skipped;
+                    int restored = engine.Restore(Ids(b), out skipped);
+                    return new Dictionary<string, object> { { "restored", restored }, { "skipped", skipped } };
+                }
                 case "/api/trash/delete":
                     return new Dictionary<string, object> { { "deleted", engine.PurgeTrash(Ids(b)) } };
                 case "/api/targets/pause":
