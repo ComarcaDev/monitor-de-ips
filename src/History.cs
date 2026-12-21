@@ -55,6 +55,9 @@ namespace MonitorIPs
         static string dir;
         static Func<int> retentionDays;
         static DateTime lastPurge = DateTime.MinValue;
+        /// <summary>Minutos que se guardan en memoria, como mucho, mientras no se puede escribir el archivo del día.</summary>
+        const int MaxPendingRows = 200000;
+        static bool writeFailing;
 
         public static void Start(string historyDir, Func<int> days)
         {
@@ -117,6 +120,8 @@ namespace MonitorIPs
                 closed.Clear();
             }
             if (rows.Count == 0 || dir == null) return;
+            var failed = new List<KeyValuePair<string, Acc>>();
+            Exception error = null;
             lock (fileLock)
             {
                 foreach (var day in rows.GroupBy(r => LocalDate(r.Value.Minute)))
@@ -132,9 +137,21 @@ namespace MonitorIPs
                           .Append(a.Max.ToString(Inv)).Append(';')
                           .Append(a.Down ? '1' : '0').Append("\r\n");
                     }
-                    try { File.AppendAllText(PathFor(day.Key), sb.ToString(), Encoding.ASCII); } catch { }
+                    try { File.AppendAllText(PathFor(day.Key), sb.ToString(), Encoding.ASCII); }
+                    catch (Exception ex) { error = ex; failed.AddRange(day); }   // p. ej. el antivirus tiene el archivo abierto
                 }
             }
+            if (failed.Count > 0)
+            {
+                // No se pierden: vuelven a la cola y se reintentan en el siguiente minuto (con un tope de memoria).
+                lock (sync)
+                {
+                    closed.InsertRange(0, failed);
+                    if (closed.Count > MaxPendingRows) closed.RemoveRange(0, closed.Count - MaxPendingRows);
+                }
+                if (!writeFailing) { writeFailing = true; Store.LogError("No se pudo escribir el historial en " + dir + " (se reintentará): " + error.Message); }
+            }
+            else if (writeFailing) { writeFailing = false; Store.LogError("El historial se vuelve a escribir con normalidad."); }
         }
 
         // ------------------------------------------------------------------ archivos
@@ -146,6 +163,14 @@ namespace MonitorIPs
         /// <summary>Filas de un día agrupadas por IP y ordenadas por minuto.</summary>
         static Dictionary<string, List<Row>> ReadDay(DateTime day, HashSet<string> ids)
         {
+            bool complete;
+            return ReadDay(day, ids, out complete);
+        }
+
+        /// <summary>Como ReadDay; complete = false si el archivo existe pero no se pudo leer entero.</summary>
+        static Dictionary<string, List<Row>> ReadDay(DateTime day, HashSet<string> ids, out bool complete)
+        {
+            complete = true;
             var res = new Dictionary<string, List<Row>>();
             string path = PathFor(day);
             if (!File.Exists(path)) return res;
@@ -175,7 +200,7 @@ namespace MonitorIPs
                     }
                 }
             }
-            catch { }
+            catch { complete = false; }
             foreach (var l in res.Values) l.Sort((a, b) => a.Minute.CompareTo(b.Minute));
             return res;
         }
@@ -207,8 +232,9 @@ namespace MonitorIPs
                 if (cache.TryGetValue(day, out d)) return d;
                 d = new Dictionary<string, IdDay>();
                 long start = DayStartMinute(day);
-                foreach (var kv in ReadDay(day, null)) d[kv.Key] = ToIdDay(kv.Value, start);
-                cache[day] = d;
+                bool complete;
+                foreach (var kv in ReadDay(day, null, out complete)) d[kv.Key] = ToIdDay(kv.Value, start);
+                if (complete) cache[day] = d;   // si no se pudo leer (archivo bloqueado), se reintenta en la próxima consulta
                 return d;
             }
         }
