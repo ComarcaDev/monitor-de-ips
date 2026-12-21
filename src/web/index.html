@@ -1650,7 +1650,8 @@ async function renderTrash(){
 }
 async function restoreTrash(ids){
   const r = await post("/api/trash/restore", ids ? {ids} : {all:true});
-  toast("ok", r.restored + (r.restored === 1 ? " IP restaurada" : " IPs restauradas"));
+  toast(r.restored ? "ok" : "", r.restored + (r.restored === 1 ? " IP restaurada" : " IPs restauradas"),
+    r.skipped ? r.skipped + (r.skipped === 1 ? " ya está en el monitor y sigue en la papelera." : " ya están en el monitor y siguen en la papelera.") : "");
   if ($("#dlgTrash").open) renderTrash();
 }
 $("#trashList").addEventListener("click", async e => {

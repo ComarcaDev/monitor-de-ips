@@ -392,7 +392,11 @@ namespace MonitorIPs
                 case "/api/trash":
                     return new Dictionary<string, object> { { "items", engine.TrashList() }, { "days", AppConfig.TrashDays } };
                 case "/api/trash/restore":
-                    return new Dictionary<string, object> { { "restored", engine.Restore(Ids(b)) } };
+                {
+                    int skipped;
+                    int restored = engine.Restore(Ids(b), out skipped);
+                    return new Dictionary<string, object> { { "restored", restored }, { "skipped", skipped } };
+                }
                 case "/api/trash/delete":
                     return new Dictionary<string, object> { { "deleted", engine.PurgeTrash(Ids(b)) } };
                 case "/api/targets/pause":
