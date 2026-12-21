@@ -2,7 +2,23 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [SemVer](https://semver.org/lang/es/).
 
-## [1.12.0] - 2026-12-17
+## [1.12.1] - 2026-12-21
+
+Primera Release con los cambios de 1.12.0, que no se publicó por separado: **configuración a prueba de fallos** (copia `config.json.bak`, el archivo dañado se conserva y se avisa, no se toca si está bloqueado), **servidor local sólo para este equipo**, **TLS 1.2/1.3** en todo el programa salvo la comprobación de equipos antiguos con TLS 1.0/1.1, y compilación y publicación automáticas en GitHub Actions. El detalle está en la sección 1.12.0 de este historial.
+
+### Corregido
+- **Avisos por Telegram que se perdían:** con muchas caídas a la vez (por ejemplo, al caer un switch) y nombres o direcciones largos, el mensaje agrupado superaba el límite de 4096 caracteres de Telegram, que lo rechazaba, y ese lote no se volvía a enviar. Ahora el lote se reparte en mensajes que caben, y un nombre, URL o detalle muy largo se recorta en el aviso.
+- **Historial:** si el archivo del día no se podía escribir en ese momento (antivirus, copia de seguridad…), esos minutos se perdían. Ahora se reintentan en el minuto siguiente y el problema queda en `logs\errores.log`. Además, un día antiguo que no se pudo leer ya no se queda en blanco hasta reiniciar el monitor.
+- **Papelera:** restaurar una comprobación que ya se había vuelto a añadir creaba un duplicado. Ahora se queda en la papelera y se avisa.
+- Guardar los ajustes mientras se añadía, editaba o quitaba una comprobación podía fallar o ver la edición a medias.
+- El cuadro de Tracert mostraba como HTML el texto escrito en el campo de destino y los mensajes de error.
+
+### Interno
+- La prueba de humo comprueba también los avisos por Telegram (contra un servidor simulado) y la comprobación web de un equipo que sólo admite TLS 1.0 (servidor de prueba con OpenSSL).
+
+## 1.12.0 - 2026-12-17
+
+Sin Release propia: sus cambios se publican con la 1.12.1.
 
 ### Añadido
 - **Copia de seguridad de la configuración:** cada guardado deja la versión anterior como `config.json.bak`.
@@ -228,7 +244,7 @@ Versión previa al repositorio (no publicada).
 ### Añadido
 - Monitor portable con ping continuo multi-IP, gráficas, estadísticas, alertas de caída y recuperación, tracert, grupos, ajustes, tema claro/oscuro, logs diarios y exportación a CSV.
 
-[1.12.0]: ../../releases/tag/v1.12.0
+[1.12.1]: ../../releases/tag/v1.12.1
 [1.11.1]: ../../releases/tag/v1.11.1
 [1.11.0]: ../../releases/tag/v1.11.0
 [1.10.1]: ../../releases/tag/v1.10.1
