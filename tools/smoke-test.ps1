@@ -353,11 +353,14 @@ try {
                         $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Client'
                         $reg = Get-ItemProperty $key -ErrorAction SilentlyContinue
                         Write-Host "    SCHANNEL TLS 1.0 Client: Enabled=$($reg.Enabled) DisabledByDefault=$($reg.DisabledByDefault)"
-                        $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-                        # «Q» por la entrada: s_client sale en cuanto termina el saludo
-                        $sc = 'Q' | & $openssl s_client -connect "127.0.0.1:$oldPort" -tls1 -cipher 'DEFAULT:@SECLEVEL=0' -brief 2>&1 | Out-String
-                        $ErrorActionPreference = $prev
-                        Write-Host ("    openssl s_client -tls1: " + (($sc -split "`n" | Where-Object { $_ -match 'Protocol|CONNECTION|error' } | Select-Object -First 3) -join ' | '))
+                        # s_client espera órdenes por la entrada: se le da un archivo con «Q» y, por si acaso, se corta a los 10 s
+                        $qIn = Join-Path $root 'q.txt'; $scOut = Join-Path $root 's_client.txt'; $scErr = Join-Path $root 's_client.err'
+                        [IO.File]::WriteAllText($qIn, "Q`n", $utf8)
+                        $sc = Start-Process $openssl -PassThru -WindowStyle Hidden -RedirectStandardInput $qIn -RedirectStandardOutput $scOut -RedirectStandardError $scErr `
+                            -ArgumentList @('s_client', '-connect', "127.0.0.1:$oldPort", '-tls1', '-cipher', 'DEFAULT:@SECLEVEL=0', '-brief')
+                        if (-not $sc.WaitForExit(10000)) { try { $sc.Kill() } catch { } }
+                        $scText = (Get-Content $scOut, $scErr -ErrorAction SilentlyContinue) -join "`n"
+                        Write-Host ("    openssl s_client -tls1: " + (($scText -split "`n" | Where-Object { $_ -match 'Protocol|CONNECTION|error' } | Select-Object -First 3) -join ' | '))
                     }
                     finally { $tcp.Close() }
                     $os = (Get-CimInstance Win32_OperatingSystem).Caption
