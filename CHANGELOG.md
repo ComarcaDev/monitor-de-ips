@@ -14,7 +14,7 @@ Primera Release con los cambios de 1.12.0, que no se publicó por separado: **co
 - El cuadro de Tracert mostraba como HTML el texto escrito en el campo de destino y los mensajes de error.
 
 ### Interno
-- La prueba de humo comprueba también los avisos por Telegram (contra un servidor simulado) y la comprobación web de un equipo que sólo admite TLS 1.0 (servidor de prueba con OpenSSL).
+- La prueba de humo comprueba también los avisos por Telegram (contra un servidor simulado) y la comprobación web de un equipo que sólo admite TLS 1.0 (servidor de prueba con OpenSSL). Como Windows Server 2025 trae TLS 1.0 desactivado, ese caso se pasa además en un job con Windows Server 2022.
 
 ## 1.12.0 - 2026-12-17
 
