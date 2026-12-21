@@ -94,6 +94,15 @@ jobs:
           name: monitor-de-ips-${{ needs.build.outputs.version }}
           path: out
 
+      - name: Activar TLS 1.0 como cliente (solo en esta máquina desechable)
+        shell: powershell
+        run: |
+          $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Client'
+          Get-ItemProperty $key -ErrorAction SilentlyContinue | Format-List Enabled, DisabledByDefault
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name Enabled -Value 1 -Type DWord
+          Set-ItemProperty -Path $key -Name DisabledByDefault -Value 0 -Type DWord
+
       - name: Prueba de humo (caso 7, obligatorio)
         shell: powershell
         run: .\tools\smoke-test.ps1 -Exe "out\MonitorIPs-${{ needs.build.outputs.version }}-Portable.exe" -Cases 7 -RequireTls10

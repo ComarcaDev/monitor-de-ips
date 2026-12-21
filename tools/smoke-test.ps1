@@ -347,7 +347,18 @@ try {
                         $ssl.AuthenticateAsClient('localhost', $null, [Security.Authentication.SslProtocols]::Tls, $false)
                         $tls10 = $ssl.SslProtocol -eq [Security.Authentication.SslProtocols]::Tls
                         $ssl.Dispose()
-                    } catch { Write-Host "    TLS 1.0 desde PowerShell: $($_.Exception.GetBaseException().Message)" }
+                    } catch {
+                        Write-Host "    TLS 1.0 desde PowerShell: $($_.Exception.GetBaseException().Message)"
+                        # Diagnóstico: ¿lo desactiva Windows (SCHANNEL) o falla el servidor de prueba?
+                        $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Client'
+                        $reg = Get-ItemProperty $key -ErrorAction SilentlyContinue
+                        Write-Host "    SCHANNEL TLS 1.0 Client: Enabled=$($reg.Enabled) DisabledByDefault=$($reg.DisabledByDefault)"
+                        $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+                        # «Q» por la entrada: s_client sale en cuanto termina el saludo
+                        $sc = 'Q' | & $openssl s_client -connect "127.0.0.1:$oldPort" -tls1 -cipher 'DEFAULT:@SECLEVEL=0' -brief 2>&1 | Out-String
+                        $ErrorActionPreference = $prev
+                        Write-Host ("    openssl s_client -tls1: " + (($sc -split "`n" | Where-Object { $_ -match 'Protocol|CONNECTION|error' } | Select-Object -First 3) -join ' | '))
+                    }
                     finally { $tcp.Close() }
                     $os = (Get-CimInstance Win32_OperatingSystem).Caption
 
