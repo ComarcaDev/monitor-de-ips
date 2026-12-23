@@ -206,7 +206,17 @@ namespace MonitorIPs
             return true;
         }
 
-        /// <summary>Ventana del monitor (título "Monitor de IPs" en Edge/Chrome/Brave), o IntPtr.Zero.</summary>
+        /// <summary>
+        /// ¿Es el título de la ventana del monitor? En modo app es sólo el de la página: «Monitor de IPs» o
+        /// «(2) Caídas · Monitor de IPs». Una pestaña normal con ese texto (el README, una búsqueda…) lleva detrás el
+        /// nombre del navegador, y traerla al frente dejaría al usuario sin poder abrir el monitor.
+        /// </summary>
+        static bool IsMonitorTitle(string t)
+        {
+            return t == "Monitor de IPs" || t.EndsWith(" · Monitor de IPs", StringComparison.Ordinal);
+        }
+
+        /// <summary>Ventana del monitor (en Edge/Chrome/Brave), o IntPtr.Zero.</summary>
         public static IntPtr Find()
         {
             IntPtr found = IntPtr.Zero;
@@ -217,7 +227,7 @@ namespace MonitorIPs
                     if (!IsWindowVisible(h)) return true;
                     var sb = new StringBuilder(256);
                     GetWindowText(h, sb, sb.Capacity);
-                    if (sb.ToString().IndexOf("Monitor de IPs", StringComparison.Ordinal) < 0) return true;
+                    if (!IsMonitorTitle(sb.ToString())) return true;
                     uint pid; GetWindowThreadProcessId(h, out pid);
                     string proc;
                     try { proc = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { return true; }

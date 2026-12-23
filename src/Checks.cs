@@ -54,6 +54,9 @@ namespace MonitorIPs
             }
             catch { try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch { } }
             ServicePointManager.Expect100Continue = false;
+            // Por defecto .NET abre 2 conexiones por servidor: con varias comprobaciones web del mismo equipo, si dos
+            // tardaban, las demás esperaban turno hasta agotar su tiempo y salían como caídas sin estarlo.
+            ServicePointManager.DefaultConnectionLimit = 64;
         }
 
         /// <summary>Ejecuta la comprobación configurada. ping se reutiliza entre llamadas del mismo hilo.</summary>

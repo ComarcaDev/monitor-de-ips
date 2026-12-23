@@ -262,20 +262,28 @@ namespace MonitorIPs
 
         public void SetPaused(string id, bool paused)
         {
+            if (ChangePaused(id, paused)) Store.Save(cfg);
+        }
+
+        /// <summary>Pausa o reanuda sin guardar. Devuelve false si no había nada que cambiar.</summary>
+        bool ChangePaused(string id, bool paused)
+        {
             var rt = Find(id);
-            if (rt == null || rt.Cfg.Paused == paused) return;
+            if (rt == null || rt.Cfg.Paused == paused) return false;
             rt.Cfg.Paused = paused;
             lock (rt.Lock) { rt.State = "unknown"; rt.ConsecFail = 0; rt.StateSince = Util.NowMs(); }
             rt.Wake.Set();
             AddEvent(rt.Cfg, paused ? "paused" : "resumed", null, 0);
-            Store.Save(cfg);
+            return true;
         }
 
         public void SetAllPaused(bool paused)
         {
             List<string> ids;
             lock (targets) ids = targets.Select(t => t.Cfg.Id).ToList();
-            foreach (var id in ids) SetPaused(id, paused);
+            bool changed = false;
+            foreach (var id in ids) changed |= ChangePaused(id, paused);
+            if (changed) Store.Save(cfg);   // una vez para todas: cada guardado espera al disco
         }
 
         public void ResetStats(string id)

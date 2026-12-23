@@ -2,6 +2,17 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Versionado [SemVer](https://semver.org/lang/es/).
 
+## Sin publicar
+
+### Corregido
+- **Avisos por Telegram a un grupo que pasa a supergrupo:** Telegram le cambia el identificador y todos los avisos a ese grupo se perdían. Ahora el monitor guarda el nuevo y envía ahí.
+- **Avisos que Telegram rechaza** (bot expulsado, token anulado…): se avisa una vez desde la bandeja y queda en `logs\errores.log`; antes sólo se veía en Ajustes.
+- **Caídas falsas en comprobaciones web:** con varias URL del mismo equipo, .NET sólo abría 2 conexiones a la vez y las demás podían agotar su tiempo esperando turno.
+- **Abrir el monitor** cuando había una pestaña del navegador con «Monitor de IPs» en el título (por ejemplo, el README) traía esa pestaña al frente en lugar de abrirlo.
+- Al despertar el equipo de la suspensión con la ventana abierta, el monitor podía cerrarse solo.
+- Pausar o reanudar todo guarda la configuración una vez, no una por comprobación.
+- Si no hay conexión al buscar una versión nueva, se vuelve a intentar en una hora y no al día siguiente.
+
 ## [1.12.1] - 2026-12-21
 
 Primera Release con los cambios de 1.12.0, que no se publicó por separado: **configuración a prueba de fallos** (copia `config.json.bak`, el archivo dañado se conserva y se avisa, no se toca si está bloqueado), **servidor local sólo para este equipo**, **TLS 1.2/1.3** en todo el programa salvo la comprobación de equipos antiguos con TLS 1.0/1.1, y compilación y publicación automáticas en GitHub Actions. El detalle está en la sección 1.12.0 de este historial.

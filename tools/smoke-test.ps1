@@ -19,6 +19,8 @@
        Windows no admite TLS 1.0 como cliente (las máquinas de GitHub Actions lo tienen desactivado en el
        registro de SCHANNEL), salvo con -RequireTls10, que lo da por fallo. Para probarlo de verdad, en un
        equipo con TLS 1.0 activado: -Cases 7 -RequireTls10.
+    8. Avisos por Telegram a un grupo que cambió de identificador (pasó a supergrupo): el aviso llega al nuevo
+       y queda guardado; y un chat que rechaza al bot queda anotado en logs\errores.log.
   Lo usa el workflow de GitHub Actions; también se puede ejecutar a mano:
     .\tools\smoke-test.ps1 -Exe dist\MonitorIPs.exe
     .\tools\smoke-test.ps1 -Exe dist\MonitorIPs.exe -Cases 7 -RequireTls10
@@ -27,7 +29,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     # Casos a ejecutar (por defecto, todos)
-    [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7),
+    [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8),
     # Caso 7: fallar (en vez de omitirlo) si no hay openssl.exe o si este Windows no admite TLS 1.0
     [switch]$RequireTls10
 )
@@ -389,6 +391,74 @@ try {
                     foreach ($s in $servers) { try { if (-not $s.HasExited) { $s.Kill() } } catch { } }
                 }
             }
+        }
+    }
+
+    # ------------------------------------------------------------------ 8. Telegram: grupo que cambia de identificador
+    if ($Cases -contains 8) {
+        Step '8. Avisos por Telegram: grupo que pasa a supergrupo y chat que rechaza al bot'
+        $dir = New-Case 'migrado'
+        $tgPort = Get-FreePort
+        $tgDir = Join-Path $dir 'tg'
+        New-Item -ItemType Directory -Force $tgDir | Out-Null
+        $tgJob = Start-Job -ArgumentList $tgPort, $tgDir -ScriptBlock {
+            param($port, $out)
+            $l = New-Object Net.HttpListener
+            $l.Prefixes.Add("http://localhost:$port/")
+            $l.Start()
+            $n = 0
+            while ($true) {
+                $ctx = $l.GetContext()
+                $body = (New-Object IO.StreamReader($ctx.Request.InputStream, [Text.Encoding]::UTF8)).ReadToEnd()
+                $chat = ''; try { $chat = [string]($body | ConvertFrom-Json).chat_id } catch { }
+                $answer = '{"ok":true,"result":{"message_id":1}}'
+                if ($chat -eq '-4001') {
+                    $ctx.Response.StatusCode = 400
+                    $answer = '{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":-1001234567890}}'
+                }
+                elseif ($chat -eq '-4002') {
+                    $ctx.Response.StatusCode = 403
+                    $answer = '{"ok":false,"error_code":403,"description":"Forbidden: bot was kicked from the group chat"}'
+                }
+                $n++
+                [IO.File]::WriteAllText((Join-Path $out ('{0:D4}.txt' -f $n)), $chat, (New-Object Text.UTF8Encoding $false))
+                $bytes = [Text.Encoding]::UTF8.GetBytes($answer)
+                $ctx.Response.ContentType = 'application/json'
+                $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+                $ctx.Response.Close()
+            }
+        }
+        try {
+            Check (Wait-Port $tgPort 20) 'arranca el servidor simulado de Telegram'
+            Add-Type -AssemblyName System.Security
+            $tokenEnc = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect(
+                [Text.Encoding]::UTF8.GetBytes('123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'),
+                [Text.Encoding]::UTF8.GetBytes('MonitorIPs.Telegram.v1'), 'CurrentUser'))
+            Write-Config $dir @{
+                Targets = @(@{ Id = 'm1'; Name = 'Equipo'; Host = '192.0.2.1'; Group = ''; IntervalMs = 1000; Check = 'ping'; DownAfter = 1 })
+                TimeoutMs = 300; UpdateCheck = $false; HistoryDays = 7
+                TelegramEnabled = $true; TelegramTokenEnc = $tokenEnc; TelegramBot = '@prueba'
+                TelegramChats = @(@{ Id = '-4001'; Name = 'Grupo' }, @{ Id = '-4002'; Name = 'Expulsado' }, @{ Id = '777'; Name = 'Yo' })
+                TelegramDown = $true; TelegramUp = $false; TelegramCert = $false; TelegramAllGroups = $true; TelegramMinDownMin = 0
+            }
+            $env:MONITORIPS_TG_API = "http://localhost:$tgPort"
+            try { $m = Start-Monitor $dir } finally { Remove-Item Env:\MONITORIPS_TG_API -ErrorAction SilentlyContinue }
+            try {
+                $deadline = (Get-Date).AddSeconds(45); $chats = @()
+                while ((Get-Date) -lt $deadline -and -not ($chats -contains '777')) {
+                    Start-Sleep -Seconds 1
+                    $chats = @(Get-ChildItem $tgDir -Filter '*.txt' | ForEach-Object { [IO.File]::ReadAllText($_.FullName, $utf8) } | Where-Object { $_ })
+                }
+                Check ($chats -contains '-1001234567890') ('el aviso llega al identificador nuevo (' + ($chats -join ', ') + ')')
+                Check ($chats -contains '777') 'un chat que falla no impide avisar a los demás'
+            } finally { Stop-Monitor $m }
+            $ids = @((Read-Config (Join-Path $dir 'config.json'))['TelegramChats'] | ForEach-Object { $_['Id'] })
+            Check (($ids -join ',') -eq '-1001234567890,-4002,777') ('el identificador nuevo queda guardado (' + ($ids -join ', ') + ')')
+            $log = Join-Path $dir 'logs\errores.log'
+            Check ((Test-Path $log) -and ([IO.File]::ReadAllText($log, $utf8) -match 'Telegram: .*Expulsado.*403')) 'el rechazo definitivo queda en logs\errores.log'
+        } finally {
+            Stop-Job $tgJob -ErrorAction SilentlyContinue
+            Remove-Job $tgJob -Force -ErrorAction SilentlyContinue
         }
     }
 }
