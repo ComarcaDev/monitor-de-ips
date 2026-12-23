@@ -257,7 +257,10 @@ try {
             $l.Start()
             $n = 0
             while ($true) {
-                $ctx = $l.GetContext()
+                # GetContext() a secas no se puede interrumpir, y Stop-Job esperaría sin fin a la siguiente petición
+                $wait = $l.BeginGetContext($null, $null)
+                while (-not $wait.AsyncWaitHandle.WaitOne(200)) { }
+                $ctx = $l.EndGetContext($wait)
                 $body = (New-Object IO.StreamReader($ctx.Request.InputStream, [Text.Encoding]::UTF8)).ReadToEnd()
                 $n++
                 [IO.File]::WriteAllText((Join-Path $out ('{0:D4}.txt' -f $n)), $ctx.Request.Url.AbsolutePath + "`n" + $body, (New-Object Text.UTF8Encoding $false))
@@ -303,7 +306,10 @@ try {
                 Check ($texts.Count -ge 2) "reparte los avisos en varios mensajes ($($texts.Count))"
                 $long = @($texts | Where-Object { $_.Length -gt 4096 })
                 Check ($long.Count -eq 0) ('ningún mensaje supera 4096 caracteres (el más largo: ' + (($texts | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum) + ')')
-                Check ($seen.Count -eq $count) "llegan las $count caídas ($($seen.Count))"
+                # Si faltan, saber si se perdió el aviso o si el equipo de prueba no llegó a darse por caído
+                $found = @(Get-ChildItem (Join-Path $dir 'logs') -Filter 'eventos-*.csv' -ErrorAction SilentlyContinue |
+                    ForEach-Object { [IO.File]::ReadAllLines($_.FullName, $utf8) } | Where-Object { $_ -match ';CAIDA;' }).Count
+                Check ($seen.Count -eq $count) "llegan las $count caídas ($($seen.Count); detectadas por el monitor: $found)"
             } finally { Stop-Monitor $m }
         } finally {
             Stop-Job $tgJob -ErrorAction SilentlyContinue
@@ -408,7 +414,10 @@ try {
             $l.Start()
             $n = 0
             while ($true) {
-                $ctx = $l.GetContext()
+                # GetContext() a secas no se puede interrumpir, y Stop-Job esperaría sin fin a la siguiente petición
+                $wait = $l.BeginGetContext($null, $null)
+                while (-not $wait.AsyncWaitHandle.WaitOne(200)) { }
+                $ctx = $l.EndGetContext($wait)
                 $body = (New-Object IO.StreamReader($ctx.Request.InputStream, [Text.Encoding]::UTF8)).ReadToEnd()
                 $chat = ''; try { $chat = [string]($body | ConvertFrom-Json).chat_id } catch { }
                 $answer = '{"ok":true,"result":{"message_id":1}}'
