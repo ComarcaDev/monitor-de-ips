@@ -45,6 +45,7 @@ namespace MonitorIPs
         static long batchStart, nextTry, lastSent;
         static int failures, dropped;
         static string lastError;
+        static readonly HashSet<string> warned = new HashSet<string>();   // chats con un rechazo ya avisado
         static AppConfig cfg;
         static Func<string, bool> isDown;
         static readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -73,6 +74,9 @@ namespace MonitorIPs
 #endif
             }
         }
+
+        /// <summary>Telegram rechazó un aviso de forma definitiva. Una vez por chat, hasta que vuelva a recibir.</summary>
+        public static event Action<string> Undelivered;
 
         public static void Start(AppConfig c, Func<string, bool> downNow)
         {
@@ -179,10 +183,17 @@ namespace MonitorIPs
             foreach (var chat in cfg.TelegramChats.ToList())
             {
                 if (batch.Done.Contains(chat.Id)) continue;
-                var r = Send(token, chat.Id, text, batch.Silent);
-                if (r.Ok) { batch.Done.Add(chat.Id); sent = true; continue; }
+                var r = SendTo(token, chat, text, batch.Silent);
+                if (r.Ok) { batch.Done.Add(chat.Id); lock (sync) warned.Remove(chat.Id); sent = true; continue; }
                 error = (string.IsNullOrEmpty(chat.Name) ? chat.Id : chat.Name) + ": " + r.Error;
-                if (r.Permanent) { batch.Done.Add(chat.Id); continue; }    // p. ej. el bot fue expulsado del grupo: no reintentar
+                if (r.Permanent)    // p. ej. el bot fue expulsado del grupo: no reintentar, pero decirlo
+                {
+                    batch.Done.Add(chat.Id);
+                    bool first; lock (sync) first = warned.Add(chat.Id);
+                    var h = Undelivered;
+                    if (first && h != null) try { h("No se pudo avisar a " + error + ". Revisa los avisos por Telegram en Ajustes."); } catch { }
+                    continue;
+                }
                 retry = true; wait = Math.Max(wait, r.RetryAfter);
             }
             lock (sync)
@@ -263,7 +274,7 @@ namespace MonitorIPs
 
         // ------------------------------------------------------------------ API de Telegram
 
-        class Res { public bool Ok, Permanent; public string Error; public int RetryAfter; public Dictionary<string, object> Body; }
+        class Res { public bool Ok, Permanent; public string Error, MigratedTo; public int RetryAfter; public Dictionary<string, object> Body; }
 
         static Res Call(string token, string method, Dictionary<string, object> payload)
         {
@@ -286,12 +297,11 @@ namespace MonitorIPs
                 res.Body = Read(r);
                 int code = (int)r.StatusCode;
                 res.Error = "Telegram respondió " + code + (Desc(res.Body) != null ? ": " + Desc(res.Body) : "");
-                if (code == 429)
-                {
-                    object p, ra;
-                    if (res.Body != null && res.Body.TryGetValue("parameters", out p) && p is Dictionary<string, object> && ((Dictionary<string, object>)p).TryGetValue("retry_after", out ra))
-                        res.RetryAfter = Convert.ToInt32(ra);
-                }
+                object p = null, v;
+                if (res.Body != null) res.Body.TryGetValue("parameters", out p);
+                var pars = p as Dictionary<string, object> ?? new Dictionary<string, object>();
+                if (pars.TryGetValue("migrate_to_chat_id", out v) && v != null) res.MigratedTo = Convert.ToString(v, CultureInfo.InvariantCulture);
+                if (code == 429) { if (pars.TryGetValue("retry_after", out v)) res.RetryAfter = Convert.ToInt32(v); }
                 else if (code == 400 || code == 401 || code == 403 || code == 404) res.Permanent = true;
             }
             catch (Exception ex) { res.Error = ex.Message; }
@@ -305,6 +315,26 @@ namespace MonitorIPs
         }
 
         static string Desc(Dictionary<string, object> b) { object d; return b != null && b.TryGetValue("description", out d) ? Convert.ToString(d) : null; }
+
+        /// <summary>
+        /// Envía a un chat. Cuando un grupo pasa a supergrupo, Telegram le cambia el identificador, responde 400 al
+        /// anterior e indica el nuevo: se guarda y se envía ahí; si no, todos los avisos a ese grupo se perderían.
+        /// </summary>
+        static Res SendTo(string token, TelegramChat chat, string text, bool silent)
+        {
+            var r = Send(token, chat.Id, text, silent);
+            if (r.Ok || r.MigratedTo == null || r.MigratedTo == chat.Id) return r;
+            string old = chat.Id;
+            lock (cfg)
+            {
+                chat.Id = r.MigratedTo;
+                foreach (var c in cfg.TelegramChats.Where(c => c.Id == old)) c.Id = r.MigratedTo;
+                // Si el grupo nuevo ya estaba en la lista, sin repetirlo.
+                cfg.TelegramChats = cfg.TelegramChats.GroupBy(c => c.Id).Select(g => g.First()).ToList();
+            }
+            Store.Save(cfg);
+            return Send(token, chat.Id, text, silent);
+        }
 
         static Res Send(string token, string chatId, string text, bool silent)
         {
@@ -366,14 +396,14 @@ namespace MonitorIPs
             var errors = new List<string>(); int ok = 0;
             foreach (var c in chats)
             {
-                var r = Send(token, c.Id, text, false);
+                var r = SendTo(token, c, text, false);
                 if (r.Ok) ok++; else errors.Add((string.IsNullOrEmpty(c.Name) ? c.Id : c.Name) + ": " + r.Error);
             }
             lock (sync) { if (ok > 0) lastSent = Util.NowMs(); lastError = errors.Count > 0 ? errors[0] : null; }
             return new Dictionary<string, object> { { "sent", ok }, { "errors", errors } };
         }
 
-        public static void ResetState() { lock (sync) { queue.Clear(); pendingDown.Clear(); current = null; failures = 0; nextTry = 0; lastError = null; } }
+        public static void ResetState() { lock (sync) { queue.Clear(); pendingDown.Clear(); warned.Clear(); current = null; failures = 0; nextTry = 0; lastError = null; } }
 
         /// <summary>Ajustes y estado para la interfaz (sin el token).</summary>
         public static Dictionary<string, object> Status()

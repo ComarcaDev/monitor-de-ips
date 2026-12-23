@@ -33,6 +33,7 @@ namespace MonitorIPs
         static TrayApp tray;
         static bool trayMode;          // arrancado con --tray (inicio con Windows): sin abrir ventana
         static bool windowWasOpen;     // para detectar el cierre de la ventana
+        static int silentTicks;        // segundos sin noticias de una ventana que no avisó de que se cerraba
         static int trayAlerts;         // avisos mostrados desde la bandeja (diagnóstico, en /api/settings)
         static string htmlTemplate;
         static byte[] favicon;
@@ -73,6 +74,7 @@ namespace MonitorIPs
                 engine.Start();
                 History.Start(Store.HistoryDir, () => config.HistoryDays);
                 Updater.Start(Version, config, OnNewVersion);
+                TelegramNotifier.Undelivered += OnTelegramUndelivered;
                 TelegramNotifier.Start(config, engine.IsDown);
                 Autostart.RepairPath();
                 tray = new TrayApp();
@@ -116,6 +118,9 @@ namespace MonitorIPs
             bool open = WindowOpen();
             if (windowWasOpen && !open)
             {
+                // Sin aviso de cierre puede ser que el equipo acabe de despertar (la última señal es de antes de
+                // suspenderlo) o que cambiara la hora: se dan 10 s de equipo despierto antes de darla por cerrada.
+                if (Interlocked.Read(ref byeAt) <= Interlocked.Read(ref lastBeat) && ++silentTicks < 10) return false;
                 if (!config.CloseToTray) return true; // comportamiento clásico: cerrar la ventana = salir
                 if (!config.TrayHintShown)
                 {
@@ -125,6 +130,7 @@ namespace MonitorIPs
                         "Está en la bandeja, junto al reloj. Haz clic en el icono para abrirlo; para cerrarlo del todo: clic derecho → Salir del monitor.");
                 }
             }
+            silentTicks = 0;
             windowWasOpen = open;
             // la ventana nunca llegó a conectar (y no se arrancó en la bandeja ni se quiere quedar en ella)
             if (!config.CloseToTray && !trayMode && Interlocked.Read(ref lastBeat) == 0 && Util.NowMs() - startedAt > 120000) return true;
@@ -136,6 +142,14 @@ namespace MonitorIPs
         {
             var t = tray;
             if (t != null) t.Post(() => t.ShowWarning("Monitor de IPs: revisa la configuración", text));
+        }
+
+        /// <summary>Telegram rechazó un aviso de forma definitiva (bot expulsado, token anulado…): globo en la bandeja.</summary>
+        static void OnTelegramUndelivered(string text)
+        {
+            Store.LogError("Telegram: " + text);
+            var t = tray;
+            if (t != null) t.Post(() => t.ShowWarning("Monitor de IPs: Telegram no recibe los avisos", text));
         }
 
         /// <summary>Con la ventana cerrada, las caídas y recuperaciones se avisan desde la bandeja.</summary>

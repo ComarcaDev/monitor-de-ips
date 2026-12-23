@@ -24,7 +24,7 @@ namespace MonitorIPs
         static readonly string[] AllowedPrefixes = {
             "https://github.com/ComarcaDev/monitor-de-ips/",
         };
-        const long Day = 24L * 3600 * 1000;
+        const long Day = 24L * 3600 * 1000, Hour = 3600L * 1000;
 
         public class Info
         {
@@ -112,7 +112,8 @@ namespace MonitorIPs
             finally
             {
                 checkedAt = Util.NowMs();
-                nextCheck = checkedAt + Day;
+                // Sin conexión (p. ej. al encender el equipo) no se espera un día entero para volver a mirar.
+                lock (sync) nextCheck = checkedAt + (lastError == null ? Day : Hour);
                 checking = false;
             }
         }
